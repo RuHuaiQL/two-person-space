@@ -1,0 +1,566 @@
+openapi: 3.1.0
+info:
+  title: DuoLedger API
+  version: 1.0.0
+  description: >
+    双人自动记账系统（第一阶段 MVP）前后端唯一接口契约。
+    所有金额均以整数分（amount_cents）传输，默认币种 CNY。
+servers:
+  - url: https://{domain}
+    variables:
+      domain:
+        default: ledger.example.com
+security:
+  - BearerAuth: []
+
+tags:
+  - name: System
+    description: 健康检查
+  - name: Auth
+    description: 双人固定账号认证
+  - name: LedgerEvents
+    description: Android 端原始通知与短信事件上报
+  - name: Transactions
+    description: 结构化记账流水查询、手动补录与编辑
+  - name: Categories
+    description: 分类管理
+  - name: Stats
+    description: 双人汇总、趋势图与 CSV 导出（供 Android 与 Windows PWA 使用）
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [System]
+      summary: 服务健康检查
+      security: []
+      responses:
+        "200":
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version]
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string, example: 1.0.0 }
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 账号密码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: user_a }
+                password: { type: string, format: password }
+                device_name: { type: string, nullable: true, example: OPPO Find X7 }
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "401":
+          description: 用户名或密码错误
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: 刷新 Access Token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: 刷新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: 获取当前登录用户与双人空间成员列表
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, space_members]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/UserProfile"
+                  space_members:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserProfile"
+
+  /api/v1/ledger/events:
+    post:
+      tags: [LedgerEvents]
+      summary: 上报单条原始通知或短信事件（支持幂等与 30 秒跨渠道去重）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RawEventCreate"
+      responses:
+        "200":
+          description: 事件已处理（解析、合并或忽略）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RawEventResult"
+
+  /api/v1/ledger/events/batch:
+    post:
+      tags: [LedgerEvents]
+      summary: 批量补传 Android 本地离线队列中的事件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  maxItems: 100
+                  items:
+                    $ref: "#/components/schemas/RawEventCreate"
+      responses:
+        "200":
+          description: 批量处理结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RawEventResult"
+
+  /api/v1/ledger/transactions:
+    get:
+      tags: [Transactions]
+      summary: 分页查询双人账本流水
+      parameters:
+        - name: start_date
+          in: query
+          schema: { type: string, format: date }
+        - name: end_date
+          in: query
+          schema: { type: string, format: date }
+        - name: user_id
+          in: query
+          description: 按消费成员筛选（不传则查双人全部）
+          schema: { type: string, format: uuid }
+        - name: category_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: direction
+          in: query
+          schema: { type: string, enum: [expense, income, transfer] }
+        - name: keyword
+          in: query
+          description: 按商户名或备注模糊搜索
+          schema: { type: string }
+        - name: include_ignored
+          in: query
+          schema: { type: boolean, default: false }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 30 }
+      responses:
+        "200":
+          description: 流水列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, page, page_size]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Transaction"
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+
+    post:
+      tags: [Transactions]
+      summary: 手动补录一笔消费（现金兜底）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_cents, direction, occurred_at]
+              properties:
+                amount_cents: { type: integer, minimum: 1 }
+                direction: { type: string, enum: [expense, income, transfer] }
+                category_id: { type: string, format: uuid, nullable: true }
+                merchant: { type: string, maxLength: 120, nullable: true }
+                account_name: { type: string, maxLength: 80, default: 现金 }
+                note: { type: string, maxLength: 500, nullable: true }
+                occurred_at: { type: string, format: date-time }
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+
+  /api/v1/ledger/transactions/{transaction_id}:
+    patch:
+      tags: [Transactions]
+      summary: 修改单笔流水的分类、商户、备注、类型或忽略状态
+      parameters:
+        - name: transaction_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount_cents: { type: integer, minimum: 1 }
+                direction: { type: string, enum: [expense, income, transfer] }
+                category_id: { type: string, format: uuid, nullable: true }
+                merchant: { type: string, maxLength: 120, nullable: true }
+                account_name: { type: string, maxLength: 80, nullable: true }
+                note: { type: string, maxLength: 500, nullable: true }
+                is_ignored: { type: boolean }
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+        "404":
+          description: 流水不存在
+
+    delete:
+      tags: [Transactions]
+      summary: 删除单笔流水记录（物理删除，关联原始事件的 transaction_id 置空）
+      parameters:
+        - name: transaction_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: 删除成功
+        "404":
+          description: 流水不存在
+
+  /api/v1/ledger/categories:
+    get:
+      tags: [Categories]
+      summary: 获取双人空间全部分类
+      responses:
+        "200":
+          description: 分类列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+
+    post:
+      tags: [Categories]
+      summary: 新增自定义分类
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, direction]
+              properties:
+                name: { type: string, maxLength: 40 }
+                direction: { type: string, enum: [expense, income, transfer] }
+                icon: { type: string, maxLength: 40, nullable: true }
+                color: { type: string, maxLength: 16, nullable: true }
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Category"
+
+  /api/v1/ledger/stats/summary:
+    get:
+      tags: [Stats]
+      summary: 获取指定时间范围内的总收支、按成员汇总及按分类占比
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: end_date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 统计汇总
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsSummary"
+
+  /api/v1/ledger/stats/trend:
+    get:
+      tags: [Stats]
+      summary: 获取按日或按月的收支趋势序列（用于 Windows 看板图表）
+      parameters:
+        - name: granularity
+          in: query
+          required: true
+          schema: { type: string, enum: [day, month] }
+        - name: start_date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: end_date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 趋势序列
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [granularity, points]
+                properties:
+                  granularity: { type: string, enum: [day, month] }
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      required: [period, expense_cents, income_cents]
+                      properties:
+                        period: { type: string, example: "2026-11-01" }
+                        expense_cents: { type: integer }
+                        income_cents: { type: integer }
+
+  /api/v1/ledger/export.csv:
+    get:
+      tags: [Stats]
+      summary: 导出筛选后的流水为 UTF-8 BOM CSV 文件
+      parameters:
+        - name: start_date
+          in: query
+          schema: { type: string, format: date }
+        - name: end_date
+          in: query
+          schema: { type: string, format: date }
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: CSV 文件下载
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    UserProfile:
+      type: object
+      required: [id, username, display_name, space_id]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        display_name: { type: string }
+        space_id: { type: string, format: uuid }
+
+    TokenResponse:
+      type: object
+      required: [access_token, refresh_token, token_type, user]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, example: bearer }
+        user:
+          $ref: "#/components/schemas/UserProfile"
+
+    RawEventCreate:
+      type: object
+      required: [client_event_id, source_type, raw_text, captured_at]
+      properties:
+        client_event_id:
+          type: string
+          format: uuid
+          description: 客户端生成的幂等唯一 ID
+        source_type:
+          type: string
+          enum: [notification, sms]
+        package_name:
+          type: string
+          nullable: true
+          description: 通知来源包名，如 com.tencent.mm；短信时可为空
+        sender:
+          type: string
+          nullable: true
+          description: 通知标题或短信发件号码（如 95555 / 95599 / 95533 / 96336）
+        raw_text:
+          type: string
+          description: 原始通知正文或短信全文
+        captured_at:
+          type: string
+          format: date-time
+          description: 手机捕获该消息的精确时间（含时区）
+
+    RawEventResult:
+      type: object
+      required: [client_event_id, raw_event_id, parse_status]
+      properties:
+        client_event_id: { type: string, format: uuid }
+        raw_event_id: { type: string, format: uuid }
+        parse_status:
+          type: string
+          enum: [parsed, merged, ignored, failed]
+        transaction:
+          allOf:
+            - $ref: "#/components/schemas/Transaction"
+          nullable: true
+
+    Category:
+      type: object
+      required: [id, name, direction, is_system]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        direction: { type: string, enum: [expense, income, transfer] }
+        icon: { type: string, nullable: true }
+        color: { type: string, nullable: true }
+        is_system: { type: boolean }
+
+    Transaction:
+      type: object
+      required:
+        - id
+        - user_id
+        - user_display_name
+        - amount_cents
+        - currency
+        - direction
+        - source_channels
+        - is_manual
+        - is_ignored
+        - occurred_at
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        user_display_name: { type: string }
+        amount_cents: { type: integer }
+        currency: { type: string, example: CNY }
+        direction: { type: string, enum: [expense, income, transfer] }
+        category_id: { type: string, format: uuid, nullable: true }
+        category_name: { type: string, nullable: true }
+        merchant: { type: string, nullable: true }
+        account_name: { type: string, nullable: true }
+        card_last4: { type: string, nullable: true }
+        source_channels:
+          type: array
+          items: { type: string }
+          example: ["wechat", "cmb"]
+        classify_source:
+          type: string
+          enum: [rule, ai, manual]
+          nullable: true
+        note: { type: string, nullable: true }
+        is_manual: { type: boolean }
+        is_ignored: { type: boolean }
+        occurred_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    StatsSummary:
+      type: object
+      required:
+        - total_expense_cents
+        - total_income_cents
+        - net_cents
+        - transaction_count
+        - by_member
+        - by_category
+      properties:
+        total_expense_cents: { type: integer }
+        total_income_cents: { type: integer }
+        net_cents: { type: integer }
+        transaction_count: { type: integer }
+        by_member:
+          type: array
+          items:
+            type: object
+            required: [user_id, display_name, expense_cents, income_cents, count]
+            properties:
+              user_id: { type: string, format: uuid }
+              display_name: { type: string }
+              expense_cents: { type: integer }
+              income_cents: { type: integer }
+              count: { type: integer }
+        by_category:
+          type: array
+          items:
+            type: object
+            required: [category_id, category_name, expense_cents, ratio, count]
+            properties:
+              category_id: { type: string, format: uuid, nullable: true }
+              category_name: { type: string }
+              expense_cents: { type: integer }
+              ratio: { type: number, format: float }
+              count: { type: integer }

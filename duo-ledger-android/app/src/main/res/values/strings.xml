@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">DuoLedger 记账</string>
+    <string name="notification_listener_label">DuoLedger 自动记账通知监听</string>
+</resources>

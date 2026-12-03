@@ -1,0 +1,123 @@
+package com.duoledger.app.capture
+
+import android.content.Context
+import com.duoledger.app.data.PendingEventStore
+import com.duoledger.app.data.SessionStore
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+
+data class CaptureRulesConfig(
+    val version: Int = 1,
+    @SerializedName("updated_at") val updatedAt: String = "built-in",
+    @SerializedName("monitored_packages") val monitoredPackages: List<String> = DEFAULT_MONITORED_PACKAGES,
+    @SerializedName("wechat_pay_keywords") val wechatPayKeywords: List<String> = DEFAULT_WECHAT_PAY_KEYWORDS,
+    @SerializedName("bank_sms_senders") val bankSmsSenders: List<String> = DEFAULT_BANK_SMS_SENDERS,
+    @SerializedName("bank_sms_signatures") val bankSmsSignatures: List<String> = DEFAULT_BANK_SMS_SIGNATURES,
+    @SerializedName("payment_keywords") val paymentKeywords: List<String> = DEFAULT_PAYMENT_KEYWORDS,
+    @SerializedName("otp_keywords") val otpKeywords: List<String> = DEFAULT_OTP_KEYWORDS,
+    @SerializedName("exclude_keywords") val excludeKeywords: List<String> = DEFAULT_EXCLUDE_KEYWORDS
+) {
+    companion object {
+        val DEFAULT_MONITORED_PACKAGES = listOf(
+            "com.tencent.mm",
+            "com.eg.android.AlipayGphone",
+            "com.android.bankabc",
+            "com.chinamworld.main",
+            "cmb.pb",
+            "com.cmbchina.ccd.pluto.cmbActivity",
+            "com.fjnx.mobilebank",
+            "com.yitong.fjnx.mbank"
+        )
+        val DEFAULT_WECHAT_PAY_KEYWORDS = listOf("微信支付", "微信支付凭证", "收款到账", "零钱通", "微信转账", "微信零钱")
+        val DEFAULT_BANK_SMS_SENDERS = listOf("95599", "95533", "95555", "96336")
+        val DEFAULT_BANK_SMS_SIGNATURES = listOf(
+            "中国农业银行", "农业银行", "农行",
+            "建设银行", "建行",
+            "招商银行", "招行",
+            "福建农信", "福建农村信用社"
+        )
+        val DEFAULT_PAYMENT_KEYWORDS = listOf(
+            "付款", "支付", "消费", "支出", "扣款", "扣费", "支取", "转出", "转账",
+            "收款", "收入", "入账", "存入", "转入", "工资", "退款", "还款", "提现"
+        )
+        val DEFAULT_OTP_KEYWORDS = listOf("验证码", "动态密码", "校验码", "登录确认")
+        val DEFAULT_EXCLUDE_KEYWORDS = listOf("优惠券", "立减金", "积分到期", "退订回复")
+
+        fun defaultConfig(): CaptureRulesConfig = CaptureRulesConfig()
+    }
+}
+
+class CaptureRulesStore(
+    private val context: Context,
+    private val sessionStore: SessionStore,
+    private val kvStore: PendingEventStore
+) {
+    private val gson = Gson()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    fun loadCachedOrDefault(): CaptureRulesConfig {
+        val raw = kvStore.getKv(KEY_RULES_JSON)
+            ?: context.getSharedPreferences("duoledger_capture_rules", Context.MODE_PRIVATE)
+                .getString(KEY_RULES_JSON, null)
+        if (!raw.isNullOrBlank()) {
+            val parsed = runCatching { gson.fromJson(raw, CaptureRulesConfig::class.java) }.getOrNull()
+            if (parsed != null && isValid(parsed)) {
+                return parsed
+            }
+        }
+        return CaptureRulesConfig.defaultConfig()
+    }
+
+    fun applyCachedToFilters(): CaptureRulesConfig {
+        val cfg = loadCachedOrDefault()
+        CaptureFilters.updateRules(cfg)
+        return cfg
+    }
+
+    suspend fun syncFromServer(): Result<CaptureRulesConfig> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = sessionStore.baseUrl.trimEnd('/')
+            val url = "$base/config/capture-rules.json?t=${System.currentTimeMillis()}"
+            val req = Request.Builder()
+                .url(url)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    error("拉取规则失败 (HTTP ${resp.code})")
+                }
+                val text = resp.body?.string().orEmpty()
+                val parsed = gson.fromJson(text, CaptureRulesConfig::class.java)
+                    ?: error("规则 JSON 解析为空")
+                if (!isValid(parsed)) {
+                    error("规则内容缺少必要字段，已忽略")
+                }
+                kvStore.putKv(KEY_RULES_JSON, text)
+                CaptureFilters.updateRules(parsed)
+                // 通知独立 :monitor 进程立即重载最新规则
+                KeepAliveForegroundService.notifyReloadRules(context)
+                parsed
+            }
+        }
+    }
+
+    private fun isValid(cfg: CaptureRulesConfig): Boolean {
+        return cfg.monitoredPackages.isNotEmpty() &&
+            cfg.paymentKeywords.isNotEmpty() &&
+            cfg.bankSmsSenders.isNotEmpty()
+    }
+
+    companion object {
+        private const val KEY_RULES_JSON = "rules_json"
+    }
+}

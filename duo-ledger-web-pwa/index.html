@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1E40AF" />
+  <meta name="description" content="DuoLedger 双人自动记账 Windows 展示看板" />
+  <title>DuoLedger · 双人记账看板</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 登录视图 -->
+  <div id="login-view" class="login-shell hidden">
+    <div class="login-card bento-card" data-mb-tilt="off">
+      <div class="brand-row">
+        <div class="brand-mark">DL</div>
+        <div>
+          <h1>DuoLedger 双人记账</h1>
+          <p class="muted">Windows 数据展示看板</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <label class="field">
+          <span>账号</span>
+          <input id="login-username" type="text" autocomplete="username" placeholder="输入用户名（如 user_a）" required />
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="输入密码" required />
+        </label>
+        <details class="advanced-box">
+          <summary>服务器地址设置（默认当前域名，通常无需修改）</summary>
+          <label class="field">
+            <span>后端 API 地址</span>
+            <input id="login-api-base" type="url" placeholder="https://ledger.example.com" />
+          </label>
+        </details>
+        <div id="login-error" class="error-banner hidden"></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-block">登录看板</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 主应用视图 -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <div class="brand-mark">DL</div>
+          <div>
+            <div class="brand-title">DuoLedger</div>
+            <div class="brand-sub">双人共享空间</div>
+          </div>
+        </div>
+
+        <nav class="nav-list" aria-label="主导航">
+          <button class="nav-item active" data-tab="overview" type="button">
+            <span class="nav-dot"></span>
+            <span>记账总览</span>
+          </button>
+          <button class="nav-item" data-tab="transactions" type="button">
+            <span class="nav-dot"></span>
+            <span>流水明细</span>
+          </button>
+          <div class="nav-divider"></div>
+          <div class="nav-placeholder" title="第二阶段拓展预留位">
+            <span>更多双人模块</span>
+            <span class="badge-soon">二期预留</span>
+          </div>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="health-row">
+          <span id="health-dot" class="status-dot"></span>
+          <span id="health-text" class="muted">检查连接中…</span>
+        </div>
+        <div class="user-box">
+          <div>
+            <div id="current-user-name" class="user-name">-</div>
+            <div id="current-user-id" class="muted small">-</div>
+          </div>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">退出</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <!-- 顶部全局筛选栏 -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h2 id="page-title">记账总览</h2>
+          <div class="member-tabs" id="member-tabs" aria-label="成员筛选"></div>
+        </div>
+        <div class="topbar-right">
+          <div class="preset-group" id="preset-group" aria-label="快捷时间范围"></div>
+          <div class="date-range">
+            <input id="filter-start" type="date" aria-label="开始日期" />
+            <span class="muted">至</span>
+            <input id="filter-end" type="date" aria-label="结束日期" />
+          </div>
+          <button id="add-tx-btn" class="btn btn-primary btn-sm" type="button">+ 记一笔</button>
+          <button id="refresh-btn" class="btn btn-outline btn-sm" type="button">刷新</button>
+          <button id="export-btn" class="btn btn-outline btn-sm" type="button">导出 CSV</button>
+        </div>
+      </header>
+
+      <div id="global-toast" class="toast hidden"></div>
+
+      <!-- Tab 1: 总览 -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="kpi-grid">
+          <div class="kpi-card bento-card">
+            <div class="kpi-label">期间总支出</div>
+            <div id="kpi-expense" class="kpi-value expense">¥0.00</div>
+            <div id="kpi-count" class="kpi-sub">共 0 笔有效记录</div>
+          </div>
+          <div class="kpi-card bento-card">
+            <div class="kpi-label">期间总收入</div>
+            <div id="kpi-income" class="kpi-value income">¥0.00</div>
+            <div class="kpi-sub">不含内部转账与忽略项</div>
+          </div>
+          <div class="kpi-card bento-card">
+            <div class="kpi-label">净结余（收入 - 支出）</div>
+            <div id="kpi-net" class="kpi-value">¥0.00</div>
+            <div id="kpi-range-text" class="kpi-sub">-</div>
+          </div>
+          <div class="kpi-card bento-card">
+            <div class="kpi-label">双人支出占比</div>
+            <div id="member-split-bar" class="split-bar"></div>
+            <div id="member-split-legend" class="split-legend"></div>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="panel bento-card" data-mb-tilt="off" data-mb-press="off">
+            <div class="panel-head">
+              <h3>收支趋势</h3>
+              <span id="trend-subtitle" class="muted small">按日统计</span>
+            </div>
+            <div id="trend-chart-wrap" class="chart-box"></div>
+          </div>
+
+          <div class="panel bento-card" data-mb-tilt="off" data-mb-press="off">
+            <div class="panel-head">
+              <h3>支出分类占比</h3>
+              <span class="muted small">悬停或点击高亮</span>
+            </div>
+            <div id="category-chart-wrap" class="donut-panel-body"></div>
+          </div>
+        </div>
+
+        <div class="panel bento-card" data-mb-tilt="off" data-mb-press="off">
+          <div class="panel-head">
+            <h3>最近流水</h3>
+            <button id="goto-all-tx" class="btn btn-ghost btn-sm" type="button">查看全部明细 →</button>
+          </div>
+          <div class="table-wrap">
+            <table class="tx-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>成员</th>
+                  <th>商户 / 说明</th>
+                  <th>分类</th>
+                  <th>账户与渠道</th>
+                  <th class="num">金额</th>
+                </tr>
+              </thead>
+              <tbody id="recent-tx-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: 流水明细 -->
+      <section id="tab-transactions" class="tab-panel hidden">
+        <div class="panel bento-card" data-mb-tilt="off" data-mb-press="off">
+          <div class="tx-toolbar">
+            <input id="tx-keyword" type="search" placeholder="搜索商户名或备注…" />
+            <select id="tx-direction" aria-label="收支类型">
+              <option value="">全部类型</option>
+              <option value="expense">支出</option>
+              <option value="income">收入</option>
+              <option value="transfer">转账还款</option>
+            </select>
+            <select id="tx-category" aria-label="分类筛选">
+              <option value="">全部分类</option>
+            </select>
+            <label class="checkbox-inline">
+              <input id="tx-include-ignored" type="checkbox" />
+              <span>显示已忽略</span>
+            </label>
+            <button id="tx-search-btn" class="btn btn-primary btn-sm" type="button">筛选</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="tx-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>成员</th>
+                  <th>商户 / 备注</th>
+                  <th>分类</th>
+                  <th>账户 / 渠道</th>
+                  <th>类型</th>
+                  <th class="num">金额</th>
+                  <th class="num">操作</th>
+                </tr>
+              </thead>
+              <tbody id="full-tx-body"></tbody>
+            </table>
+          </div>
+
+          <div class="pagination-bar">
+            <div id="tx-total-info" class="muted small">共 0 条</div>
+            <div class="page-actions">
+              <button id="page-prev" class="btn btn-outline btn-sm" type="button">上一页</button>
+              <span id="page-indicator" class="small">1 / 1</span>
+              <button id="page-next" class="btn btn-outline btn-sm" type="button">下一页</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 手动新增账单弹窗 -->
+  <div id="add-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="add-modal-title">手动记一笔</h3>
+        <button id="add-close" class="btn btn-ghost btn-sm" type="button">关闭</button>
+      </div>
+      <form id="add-form" class="login-form">
+        <div class="field-row-2">
+          <label class="field">
+            <span>收支类型</span>
+            <select id="add-direction">
+              <option value="expense">支出</option>
+              <option value="income">收入</option>
+              <option value="transfer">转账还款</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>金额（元）</span>
+            <input id="add-amount" type="number" step="0.01" min="0.01" placeholder="如 28.50" required />
+          </label>
+        </div>
+        <div class="field-row-2">
+          <label class="field">
+            <span>分类</span>
+            <select id="add-category"></select>
+          </label>
+          <label class="field">
+            <span>账户</span>
+            <input id="add-account" type="text" maxlength="80" value="现金" placeholder="如 现金 / 微信 / 招行" />
+          </label>
+        </div>
+        <label class="field">
+          <span>商户 / 用途</span>
+          <input id="add-merchant" type="text" maxlength="120" placeholder="如 菜市场 / 房租 / 奶茶" />
+        </label>
+        <label class="field">
+          <span>发生时间</span>
+          <input id="add-occurred-at" type="datetime-local" required />
+        </label>
+        <label class="field">
+          <span>备注（可选）</span>
+          <input id="add-note" type="text" maxlength="500" placeholder="可选补充说明" />
+        </label>
+        <div class="modal-actions">
+          <button id="add-cancel" class="btn btn-outline" type="button">取消</button>
+          <button id="add-submit" type="submit" class="btn btn-primary">保存入账</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 轻量编辑弹窗（改分类 / 备注 / 忽略 / 删除） -->
+  <div id="edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="edit-modal-title">调整流水记录</h3>
+        <button id="edit-close" class="btn btn-ghost btn-sm" type="button">关闭</button>
+      </div>
+      <form id="edit-form" class="login-form">
+        <input id="edit-id" type="hidden" />
+        <label class="field">
+          <span>商户名称</span>
+          <input id="edit-merchant" type="text" maxlength="120" />
+        </label>
+        <label class="field">
+          <span>收支类型</span>
+          <select id="edit-direction">
+            <option value="expense">支出</option>
+            <option value="income">收入</option>
+            <option value="transfer">转账还款</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>分类</span>
+          <select id="edit-category"></select>
+        </label>
+        <label class="field">
+          <span>备注</span>
+          <input id="edit-note" type="text" maxlength="500" placeholder="可选备注" />
+        </label>
+        <label class="checkbox-inline">
+          <input id="edit-ignored" type="checkbox" />
+          <span>忽略此笔记录（不计入收支统计）</span>
+        </label>
+        <div class="modal-actions modal-actions-split">
+          <button id="edit-delete" class="btn btn-danger-outline" type="button">删除账单</button>
+          <div class="modal-actions-right">
+            <button id="edit-cancel" class="btn btn-outline" type="button">取消</button>
+            <button type="submit" class="btn btn-primary">保存修改</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+services:
+  api:
+    ports:
+      - "127.0.0.1:18080:8000"
+  caddy:
+    profiles: [container-proxy]

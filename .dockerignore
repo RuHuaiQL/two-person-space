@@ -1,0 +1,15 @@
+**
+!backend/
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/alembic.ini
+!backend/alembic/
+!backend/alembic/**
+!backend/app/
+!backend/app/**
+!duo-ledger-m1-spec/
+!duo-ledger-m1-spec/db/
+!duo-ledger-m1-spec/db/schema.sql
+!duo-ledger-m1-spec/docs/
+!duo-ledger-m1-spec/docs/openapi.yaml
+**/__pycache__/

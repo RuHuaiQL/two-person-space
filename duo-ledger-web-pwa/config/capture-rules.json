@@ -1,0 +1,71 @@
+{
+  "version": 2,
+  "updated_at": "2026-11-28T13:20:00+08:00",
+  "monitored_packages": [
+    "com.tencent.mm",
+    "com.eg.android.AlipayGphone",
+    "com.android.bankabc",
+    "com.chinamworld.main",
+    "cmb.pb",
+    "com.cmbchina.ccd.pluto.cmbActivity",
+    "com.fjnx.mobilebank",
+    "com.yitong.fjnx.mbank"
+  ],
+  "wechat_pay_keywords": [
+    "微信支付",
+    "微信支付凭证",
+    "收款到账",
+    "零钱通",
+    "微信转账",
+    "微信零钱"
+  ],
+  "bank_sms_senders": [
+    "95599",
+    "95533",
+    "95555",
+    "96336"
+  ],
+  "bank_sms_signatures": [
+    "中国农业银行",
+    "农业银行",
+    "农行",
+    "建设银行",
+    "建行",
+    "招商银行",
+    "招行",
+    "福建农信",
+    "福建农村信用社"
+  ],
+  "payment_keywords": [
+    "付款",
+    "支付",
+    "消费",
+    "支出",
+    "扣款",
+    "扣费",
+    "支取",
+    "转出",
+    "转账",
+    "收款",
+    "收入",
+    "入账",
+    "存入",
+    "转入",
+    "工资",
+    "退款",
+    "还款",
+    "提现"
+  ],
+  "otp_keywords": [
+    "验证码",
+    "动态密码",
+    "校验码",
+    "登录确认"
+  ],
+  "exclude_keywords": [
+    "优惠券",
+    "立减金",
+    "积分到期",
+    "退订回复"
+  ]
+}

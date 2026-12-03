@@ -1,0 +1,52 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+backend/backups/
+backend/web/
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+keystore.properties
+*.pem
+*.key
+duo-ledger-android/signing/
+
+# Android / Gradle
+duo-ledger-android/.gradle/
+duo-ledger-android/.kotlin/
+duo-ledger-android/build/
+duo-ledger-android/app/build/
+duo-ledger-android/local.properties
+*.apk
+*.aab
+
+# Local deployment scripts containing private Tailscale IP / local SSH key paths
+duo-ledger-android/scripts/publish-release.ps1
+duo-ledger-android/scripts/publish-rules.ps1
+
+# Local tools, archives & private workspace notes
+.local-verification/
+frontend design/
+handoff.md
+HANDOFF.md
+*.zip
+*.tar.gz
+*.7z
+*.log
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
