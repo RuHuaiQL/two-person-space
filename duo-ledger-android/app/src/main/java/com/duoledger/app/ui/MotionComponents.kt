@@ -441,6 +441,7 @@ fun JellyBottomBar(
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
+        val compact = items.size >= 4
         JellyRadioGroup(
             items = items,
             selectedValue = selectedTab,
@@ -449,13 +450,13 @@ fun JellyBottomBar(
             activeColor = PrimaryBlue,
             textColor = Color(0xFF475569),
             activeTextColor = Color.White,
-            height = 42.dp,
-            fontSize = 13.sp,
-            horizontalPadding = 16.dp,
-            gap = 10.dp,
-            swell = 0.10f,
-            bargeDp = 4.dp,
-            shrink = 0.04f,
+            height = 40.dp,
+            fontSize = if (compact) 12.sp else 13.sp,
+            horizontalPadding = if (compact) 10.dp else 16.dp,
+            gap = if (compact) 6.dp else 10.dp,
+            swell = if (compact) 0.08f else 0.10f,
+            bargeDp = if (compact) 3.dp else 4.dp,
+            shrink = 0.03f,
             scrollable = false
         )
     }

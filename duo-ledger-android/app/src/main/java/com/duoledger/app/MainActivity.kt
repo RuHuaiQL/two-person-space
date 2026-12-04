@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Scaffold
@@ -31,6 +32,7 @@ import com.duoledger.app.ui.JellyBottomBar
 import com.duoledger.app.ui.JellyRadioItem
 import com.duoledger.app.ui.LedgerScreen
 import com.duoledger.app.ui.LoginScreen
+import com.duoledger.app.ui.MusicScreen
 import com.duoledger.app.ui.ProfileScreen
 import com.duoledger.app.ui.UpdateDialog
 import com.duoledger.app.update.ReleaseManifest
@@ -108,7 +110,8 @@ private fun DuoLedgerRoot() {
         listOf(
             JellyRadioItem(0, "账本", Icons.Default.AccountBalanceWallet),
             JellyRadioItem(1, "自动记账", Icons.Default.NotificationsActive),
-            JellyRadioItem(2, "我的", Icons.Default.Person)
+            JellyRadioItem(2, "听歌", Icons.Default.MusicNote),
+            JellyRadioItem(3, "我的", Icons.Default.Person)
         )
     }
 
@@ -130,6 +133,7 @@ private fun DuoLedgerRoot() {
                 when (tab) {
                     0 -> LedgerScreen()
                     1 -> AutoCaptureScreen()
+                    2 -> MusicScreen()
                     else -> ProfileScreen(onLogout = { loggedIn = false })
                 }
             }

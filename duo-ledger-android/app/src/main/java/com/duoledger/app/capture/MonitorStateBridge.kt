@@ -12,13 +12,23 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+data class LocalMusicSnapshot(
+    val status: String = "idle",
+    val trackTitle: String = "",
+    val artist: String = "",
+    val sourceApp: String = "",
+    val lastDecision: String = "",
+    val updatedMs: Long = 0L
+)
+
 data class MonitorSnapshot(
     val monitorProcessAlive: Boolean,
     val listenerConnected: Boolean,
     val lastProbeSuccessMs: Long,
     val lastProbeLatencyMs: Long,
     val diagnosticLogs: List<String>,
-    val recentExitReasons: List<String> = emptyList()
+    val recentExitReasons: List<String> = emptyList(),
+    val localMusic: LocalMusicSnapshot = LocalMusicSnapshot()
 )
 
 /**
@@ -35,6 +45,12 @@ object MonitorStateBridge {
     private const val KEY_PROBE_SUCCESS_MS = "monitor_probe_success_ms"
     private const val KEY_PROBE_LATENCY_MS = "monitor_probe_latency_ms"
     private const val KEY_DIAG_LOGS = "monitor_diag_logs"
+    private const val KEY_MUSIC_STATUS = "monitor_music_status"
+    private const val KEY_MUSIC_TITLE = "monitor_music_title"
+    private const val KEY_MUSIC_ARTIST = "monitor_music_artist"
+    private const val KEY_MUSIC_APP = "monitor_music_app"
+    private const val KEY_MUSIC_DECISION = "monitor_music_decision"
+    private const val KEY_MUSIC_UPDATED_MS = "monitor_music_updated_ms"
 
     private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
 
@@ -75,6 +91,40 @@ object MonitorStateBridge {
         notifyUi(context)
     }
 
+    fun updateLocalMusic(
+        context: Context,
+        status: String,
+        trackTitle: String?,
+        artist: String?,
+        sourceApp: String?,
+        decision: String
+    ) {
+        val store = DuoLedgerApp.instance.pendingEventStore
+        store.putKvBatch(
+            mapOf(
+                KEY_MUSIC_STATUS to status,
+                KEY_MUSIC_TITLE to (trackTitle ?: ""),
+                KEY_MUSIC_ARTIST to (artist ?: ""),
+                KEY_MUSIC_APP to (sourceApp ?: ""),
+                KEY_MUSIC_DECISION to decision,
+                KEY_MUSIC_UPDATED_MS to System.currentTimeMillis().toString()
+            )
+        )
+        notifyUi(context)
+    }
+
+    fun readLocalMusic(): LocalMusicSnapshot {
+        val store = DuoLedgerApp.instance.pendingEventStore
+        return LocalMusicSnapshot(
+            status = store.getKv(KEY_MUSIC_STATUS) ?: "idle",
+            trackTitle = store.getKv(KEY_MUSIC_TITLE).orEmpty(),
+            artist = store.getKv(KEY_MUSIC_ARTIST).orEmpty(),
+            sourceApp = store.getKv(KEY_MUSIC_APP).orEmpty(),
+            lastDecision = store.getKv(KEY_MUSIC_DECISION).orEmpty(),
+            updatedMs = store.getKv(KEY_MUSIC_UPDATED_MS)?.toLongOrNull() ?: 0L
+        )
+    }
+
     fun isMonitorProcessAlive(context: Context): Pair<Boolean, Int> {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             ?: return false to -1
@@ -103,7 +153,8 @@ object MonitorStateBridge {
             lastProbeSuccessMs = probeMs,
             lastProbeLatencyMs = probeLatency,
             diagnosticLogs = logs,
-            recentExitReasons = readRecentExitReasons(context)
+            recentExitReasons = readRecentExitReasons(context),
+            localMusic = readLocalMusic()
         )
     }
 

@@ -243,4 +243,4 @@ async def test_delete_cors_preflight(ledger):
         })
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == origin
-    assert set(response.headers["access-control-allow-methods"].split(", ")) == {"GET", "POST", "PATCH", "DELETE"}
+    assert set(response.headers["access-control-allow-methods"].split(", ")) == {"GET", "POST", "PATCH", "DELETE", "PUT"}

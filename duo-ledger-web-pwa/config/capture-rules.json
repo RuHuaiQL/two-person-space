@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "updated_at": "2026-11-28T13:20:00+08:00",
+  "version": 3,
+  "updated_at": "2026-12-04T22:30:00+08:00",
   "monitored_packages": [
     "com.tencent.mm",
     "com.eg.android.AlipayGphone",
@@ -67,5 +67,78 @@
     "立减金",
     "积分到期",
     "退订回复"
-  ]
+  ],
+  "music_rules": {
+    "trusted_packages": {
+      "com.netease.cloudmusic": "netease",
+      "com.kugou.android": "kugou",
+      "com.kugou.android.lite": "kugou_lite"
+    },
+    "video_music_packages": {
+      "tv.danmaku.bili": "bilibili",
+      "com.bilibili.app.in": "bilibili",
+      "com.bilibili.app.blue": "bilibili"
+    },
+    "bilibili_min_duration_sec": 45,
+    "bilibili_positive_keywords": [
+      "百万豪装录音棚",
+      "电台",
+      "MV",
+      "Live",
+      "翻唱",
+      "Cover",
+      "纯音乐",
+      "BGM",
+      "OST",
+      "Hi-Res",
+      "无损",
+      "完整版",
+      "歌单",
+      "单曲循环",
+      "循环",
+      "歌词",
+      "伴奏",
+      "现场",
+      "Remix",
+      "Lo-fi",
+      "钢琴",
+      "吉他",
+      "演奏",
+      "合唱",
+      "音乐",
+      "歌曲",
+      "专辑",
+      "试听"
+    ],
+    "bilibili_negative_keywords": [
+      "教程",
+      "测评",
+      "开箱",
+      "攻略",
+      "解说",
+      "vlog",
+      "日常",
+      "实况",
+      "试玩",
+      "鬼畜",
+      "搞笑",
+      "相声",
+      "小品",
+      "番剧",
+      "电影",
+      "电视剧",
+      "动漫",
+      "切片",
+      "直播回放",
+      "考研",
+      "课程",
+      "编程",
+      "代码",
+      "新闻",
+      "科技",
+      "数码",
+      "游戏"
+    ],
+    "bilibili_trusted_artists": []
+  }
 }

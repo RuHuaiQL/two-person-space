@@ -41,6 +41,14 @@ const DIRECTION_LABELS = {
   transfer: "转账还款",
 };
 
+const MUSIC_APP_LABELS = {
+  netease: "网易云音乐",
+  kugou: "酷狗音乐",
+  kugou_lite: "酷狗概念版",
+  bilibili: "Bilibili",
+  other: "其他播放器",
+};
+
 const state = {
   apiBase: localStorage.getItem(STORAGE_KEYS.apiBase) || window.location.origin,
   accessToken: localStorage.getItem(STORAGE_KEYS.accessToken) || "",
@@ -56,7 +64,16 @@ const state = {
   txPageSize: 30,
   txTotal: 0,
   txItems: [],
+  musicPresence: [],
+  musicServerTime: "",
+  musicSettings: { share_now_playing: true, share_history: true },
+  musicHistoryPage: 1,
+  musicHistoryPageSize: 20,
+  musicHistoryTotal: 0,
+  musicHistoryUserId: "",
 };
+
+let musicPollTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -217,6 +234,7 @@ function saveSession(tokenResponse) {
 }
 
 function clearSession() {
+  stopMusicPolling();
   state.accessToken = "";
   state.refreshToken = "";
   state.user = null;
@@ -601,11 +619,188 @@ async function refreshAll() {
   try {
     if (state.activeTab === "overview") {
       await loadOverviewData();
-    } else {
+    } else if (state.activeTab === "transactions") {
       await loadTransactionsData();
+    } else if (state.activeTab === "music") {
+      await loadMusicData();
     }
   } catch (err) {
     showToast(err.message || "加载数据失败");
+  }
+}
+
+function formatDurationMs(ms) {
+  if (ms === null || ms === undefined || ms < 0) return "";
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function musicAppLabel(sourceApp) {
+  if (!sourceApp) return "";
+  return MUSIC_APP_LABELS[sourceApp] || sourceApp;
+}
+
+function musicStatusInfo(item) {
+  if (!item.visible || item.status === "hidden") return { text: "已隐藏", cls: "" };
+  if (item.status === "playing" && item.is_stale) return { text: "可能已停播", cls: "stale" };
+  if (item.status === "playing") return { text: "正在播放", cls: "playing" };
+  if (item.status === "paused") return { text: "已暂停", cls: "paused" };
+  return { text: "最近听过", cls: "" };
+}
+
+function renderMusicPresence() {
+  const grid = $("music-presence-grid");
+  if (!grid) return;
+
+  const sorted = [...state.musicPresence].sort((a, b) => Number(a.is_self) - Number(b.is_self));
+  if (!sorted.length) {
+    grid.innerHTML = `<div class="music-card"><div class="muted">暂无成员状态</div></div>`;
+    return;
+  }
+
+  grid.innerHTML = sorted
+    .map((item) => {
+      const badge = musicStatusInfo(item);
+      const roleLabel = item.is_self ? `${item.display_name}（我）` : `${item.display_name}（对方）`;
+
+      let bodyHtml = "";
+      if (!item.visible || item.status === "hidden") {
+        bodyHtml = `<div class="muted">对方已关闭「正在听」状态公开</div>`;
+      } else if (!item.track_title) {
+        bodyHtml = `<div class="muted">暂无播放记录</div>`;
+      } else {
+        const subParts = [item.artist, item.album].filter(Boolean);
+        const progressParts = [];
+        if (item.position_ms !== null && item.position_ms !== undefined && item.duration_ms) {
+          progressParts.push(`${formatDurationMs(item.position_ms)} / ${formatDurationMs(item.duration_ms)}`);
+        } else if (item.duration_ms) {
+          progressParts.push(`时长 ${formatDurationMs(item.duration_ms)}`);
+        }
+        const metaParts = [
+          musicAppLabel(item.source_app),
+          item.device_name,
+          ...progressParts,
+          item.updated_at ? `更新于 ${formatDateTime(item.updated_at)}` : "",
+        ].filter(Boolean);
+
+        bodyHtml = `
+          <div class="music-track-title">${escapeHtml(item.track_title)}</div>
+          ${subParts.length ? `<div class="music-track-sub">${escapeHtml(subParts.join(" · "))}</div>` : ""}
+          ${metaParts.length ? `<div class="music-track-meta">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
+        `;
+      }
+
+      return `
+        <div class="music-card ${item.is_self ? "" : "is-partner"}">
+          <div class="music-card-head">
+            <span class="music-member-name">${escapeHtml(roleLabel)}</span>
+            <span class="music-status-pill ${badge.cls}">${badge.text}</span>
+          </div>
+          ${bodyHtml}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderMusicHistoryMemberSelect() {
+  const sel = $("music-history-member");
+  if (!sel) return;
+  const current = state.musicHistoryUserId;
+  sel.innerHTML = `<option value="">全部公开成员</option>`;
+  state.members.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    const isSelf = state.user && m.id === state.user.id;
+    opt.textContent = isSelf ? `${m.display_name || m.username}（我）` : (m.display_name || m.username);
+    sel.appendChild(opt);
+  });
+  sel.value = current;
+}
+
+function renderMusicHistory(data) {
+  state.musicHistoryTotal = data.total || 0;
+  const tip = $("music-history-privacy-tip");
+  const tbody = $("music-history-body");
+
+  if (data.hidden_by_privacy) {
+    tip.classList.remove("hidden");
+    tbody.innerHTML = "";
+  } else {
+    tip.classList.add("hidden");
+    if (!data.items || !data.items.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px;">暂无听歌历史记录</td></tr>`;
+    } else {
+      tbody.innerHTML = data.items
+        .map(
+          (item) => `
+          <tr>
+            <td>${escapeHtml(formatDateTime(item.started_at))}</td>
+            <td>${escapeHtml(item.user_display_name || "-")}</td>
+            <td><strong>${escapeHtml(item.track_title)}</strong></td>
+            <td>${escapeHtml(item.artist || "-")}</td>
+            <td>${escapeHtml(musicAppLabel(item.source_app) || "-")}</td>
+          </tr>
+        `
+        )
+        .join("");
+    }
+  }
+
+  const totalPages = Math.max(1, Math.ceil(state.musicHistoryTotal / state.musicHistoryPageSize));
+  $("music-history-total").textContent = `共 ${state.musicHistoryTotal} 条`;
+  $("music-page-indicator").textContent = `${state.musicHistoryPage} / ${totalPages}`;
+  $("music-page-prev").disabled = state.musicHistoryPage <= 1;
+  $("music-page-next").disabled = state.musicHistoryPage >= totalPages;
+}
+
+async function loadMusicData({ silent = false } = {}) {
+  try {
+    const [nowData, settingsData, historyData] = await Promise.all([
+      apiFetch("/api/v1/music/now-playing"),
+      apiFetch("/api/v1/music/settings"),
+      apiFetch("/api/v1/music/history", {
+        params: {
+          user_id: state.musicHistoryUserId,
+          page: state.musicHistoryPage,
+          page_size: state.musicHistoryPageSize,
+        },
+      }),
+    ]);
+
+    state.musicPresence = nowData.items || [];
+    state.musicServerTime = nowData.server_time || "";
+    state.musicSettings = settingsData || state.musicSettings;
+
+    $("music-share-now-playing").checked = Boolean(state.musicSettings.share_now_playing);
+    $("music-share-history").checked = Boolean(state.musicSettings.share_history);
+    $("music-sync-meta").textContent = `最近同步 ${formatDateTime(new Date().toISOString())} · 每 4 秒自动刷新`;
+
+    renderMusicPresence();
+    renderMusicHistory(historyData);
+  } catch (err) {
+    if (!silent) showToast(err.message || "加载听歌状态失败");
+  }
+}
+
+function startMusicPolling() {
+  stopMusicPolling();
+  if (state.activeTab !== "music" || !state.accessToken || document.hidden) return;
+  musicPollTimer = setInterval(() => {
+    if (state.activeTab === "music" && state.accessToken && !document.hidden) {
+      loadMusicData({ silent: true });
+    }
+  }, 4000);
+}
+
+function stopMusicPolling() {
+  if (musicPollTimer) {
+    clearInterval(musicPollTimer);
+    musicPollTimer = null;
   }
 }
 
@@ -636,14 +831,39 @@ async function exportCsv() {
 
 function switchTab(tab) {
   state.activeTab = tab;
+  const isMusic = tab === "music";
+
   $("tab-overview").classList.toggle("hidden", tab !== "overview");
   $("tab-transactions").classList.toggle("hidden", tab !== "transactions");
-  $("page-title").textContent = tab === "overview" ? "记账总览" : "流水明细";
+  $("tab-music").classList.toggle("hidden", !isMusic);
+
+  const titles = {
+    overview: "记账总览",
+    transactions: "流水明细",
+    music: "正在听",
+  };
+  $("page-title").textContent = titles[tab] || "记账总览";
+
+  // 切换到音乐模块时隐藏记账专属的顶部筛选与操作按钮
+  $("member-tabs").classList.toggle("hidden", isMusic);
+  $("preset-group").classList.toggle("hidden", isMusic);
+  document.querySelector(".date-range")?.classList.toggle("hidden", isMusic);
+  $("add-tx-btn").classList.toggle("hidden", isMusic);
+  $("export-btn").classList.toggle("hidden", isMusic);
+
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === tab);
   });
-  if (tab === "overview") overviewBento?.replayIntro();
-  else txBento?.replayIntro();
+
+  if (tab === "overview") {
+    stopMusicPolling();
+    overviewBento?.replayIntro();
+  } else if (tab === "transactions") {
+    stopMusicPolling();
+    txBento?.replayIntro();
+  } else if (isMusic) {
+    startMusicPolling();
+  }
   refreshAll();
 }
 
@@ -663,6 +883,7 @@ async function bootApp() {
     $("current-user-id").textContent = `@${state.user.username}`;
 
     renderMemberTabs();
+    renderMusicHistoryMemberSelect();
     renderCategorySelects();
     setPresetRange("this_month");
     await refreshAll();
@@ -716,6 +937,73 @@ function bindEvents() {
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  $("ledger-module-toggle")?.addEventListener("click", () => {
+    const mod = $("nav-module-ledger");
+    const collapsed = mod.classList.toggle("collapsed");
+    $("ledger-module-toggle").setAttribute("aria-expanded", String(!collapsed));
+  });
+
+  $("music-share-now-playing")?.addEventListener("change", async (e) => {
+    const checked = e.target.checked;
+    try {
+      state.musicSettings = await apiFetch("/api/v1/music/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ share_now_playing: checked }),
+      });
+      showToast(checked ? "已开启「正在听」状态公开" : "已关闭「正在听」状态公开");
+      loadMusicData({ silent: true });
+    } catch (err) {
+      e.target.checked = !checked;
+      showToast(err.message || "保存隐私设置失败");
+    }
+  });
+
+  $("music-share-history")?.addEventListener("change", async (e) => {
+    const checked = e.target.checked;
+    try {
+      state.musicSettings = await apiFetch("/api/v1/music/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ share_history: checked }),
+      });
+      showToast(checked ? "已开启听歌历史公开" : "已关闭听歌历史公开");
+      loadMusicData({ silent: true });
+    } catch (err) {
+      e.target.checked = !checked;
+      showToast(err.message || "保存隐私设置失败");
+    }
+  });
+
+  $("music-history-member")?.addEventListener("change", (e) => {
+    state.musicHistoryUserId = e.target.value;
+    state.musicHistoryPage = 1;
+    loadMusicData();
+  });
+
+  $("music-page-prev")?.addEventListener("click", () => {
+    if (state.musicHistoryPage > 1) {
+      state.musicHistoryPage -= 1;
+      loadMusicData();
+    }
+  });
+
+  $("music-page-next")?.addEventListener("click", () => {
+    const totalPages = Math.max(1, Math.ceil(state.musicHistoryTotal / state.musicHistoryPageSize));
+    if (state.musicHistoryPage < totalPages) {
+      state.musicHistoryPage += 1;
+      loadMusicData();
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (state.activeTab !== "music" || !state.accessToken) return;
+    if (document.hidden) {
+      stopMusicPolling();
+    } else {
+      loadMusicData({ silent: true });
+      startMusicPolling();
+    }
   });
 
   $("goto-all-tx").addEventListener("click", () => switchTab("transactions"));

@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import auth, health, ledger
+from app.api.v1 import auth, health, ledger, music
 from app.core.config import API_VERSION, SPEC_DIR, HttpSettings, Settings
 from app.core.database import database
 
@@ -36,9 +36,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     origins = (settings or HttpSettings()).cors_origins
     if origins:
         app.add_middleware(CORSMiddleware, allow_origins=origins,
-                           allow_methods=["GET", "POST", "PATCH", "DELETE"],
+                           allow_methods=["GET", "POST", "PATCH", "DELETE", "PUT"],
                            allow_headers=["Authorization", "Content-Type"])
-    for router in (health.router, auth.router, ledger.router):
+    for router in (health.router, auth.router, ledger.router, music.router):
         app.include_router(router, prefix="/api/v1")
 
     @app.exception_handler(RequestValidationError)

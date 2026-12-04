@@ -71,6 +71,18 @@ class SessionStore(
             kvStore.putKv(KEY_HIDE_RECENTS, if (value) "1" else "0")
         }
 
+    var musicCaptureEnabled: Boolean
+        get() = kvStore.getKv(KEY_MUSIC_CAPTURE)?.let { it != "0" } ?: true
+        set(value) {
+            kvStore.putKv(KEY_MUSIC_CAPTURE, if (value) "1" else "0")
+        }
+
+    var musicIncludeBilibili: Boolean
+        get() = kvStore.getKv(KEY_MUSIC_BILIBILI)?.let { it != "0" } ?: true
+        set(value) {
+            kvStore.putKv(KEY_MUSIC_BILIBILI, if (value) "1" else "0")
+        }
+
     fun isLoggedIn(): Boolean = !accessToken.isNullOrBlank()
 
     fun saveTokenResponse(res: TokenResponse) {
@@ -102,5 +114,7 @@ class SessionStore(
         private const val KEY_USER = "user_profile"
         private const val KEY_KEEP_ALIVE = "keep_alive_enabled"
         private const val KEY_HIDE_RECENTS = "hide_from_recents"
+        private const val KEY_MUSIC_CAPTURE = "music_capture_enabled"
+        private const val KEY_MUSIC_BILIBILI = "music_include_bilibili"
     }
 }

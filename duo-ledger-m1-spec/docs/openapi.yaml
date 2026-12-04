@@ -3,8 +3,8 @@ info:
   title: DuoLedger API
   version: 1.0.0
   description: >
-    双人自动记账系统（第一阶段 MVP）前后端唯一接口契约。
-    所有金额均以整数分（amount_cents）传输，默认币种 CNY。
+    DuoLedger 双人共享空间（记账 + 音乐状态模块）前后端唯一接口契约。
+    所有记账金额均以整数分（amount_cents）传输，默认币种 CNY。
 servers:
   - url: https://{domain}
     variables:
@@ -26,6 +26,8 @@ tags:
     description: 分类管理
   - name: Stats
     description: 双人汇总、趋势图与 CSV 导出（供 Android 与 Windows PWA 使用）
+  - name: Music
+    description: 双人实时听歌状态、听歌历史、隐私开关与 B 站灰区智能过滤
 
 paths:
   /api/v1/health:
@@ -410,6 +412,85 @@ paths:
                 type: string
                 format: binary
 
+  /api/v1/music/now-playing:
+    put:
+      tags: [Music]
+      summary: 上报当前登录用户的听歌状态（含 B 站灰区缓存/可选 LLM 判定与历史记录写入）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MusicNowPlayingUpsert"
+      responses:
+        "200":
+          description: 上报处理结果（被过滤忽略时 accepted=false，不覆盖原有有效听歌记录）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MusicNowPlayingReportResult"
+    get:
+      tags: [Music]
+      summary: 获取双人空间全部成员的当前听歌状态（服务端强制执行隐私脱敏与超时过期判定）
+      responses:
+        "200":
+          description: 成员听歌状态列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MusicNowPlayingList"
+
+  /api/v1/music/history:
+    get:
+      tags: [Music]
+      summary: 查询双人空间听歌历史（服务端强制执行 share_history 隐私隔离）
+      parameters:
+        - name: user_id
+          in: query
+          description: 可选；筛选指定成员。若指定对方且对方未开启 share_history，返回空列表且 hidden_by_privacy=true
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: 听歌历史分页结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MusicHistoryList"
+
+  /api/v1/music/settings:
+    get:
+      tags: [Music]
+      summary: 获取当前登录用户的音乐模块隐私开关设置
+      responses:
+        "200":
+          description: 当前用户的音乐隐私设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MusicSettings"
+    patch:
+      tags: [Music]
+      summary: 更新当前登录用户的音乐模块隐私开关（是否公开正在听 / 是否公开听歌历史）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MusicSettingsPatch"
+      responses:
+        "200":
+          description: 更新后的音乐隐私设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MusicSettings"
+
 components:
   securitySchemes:
     BearerAuth:
@@ -564,3 +645,178 @@ components:
               expense_cents: { type: integer }
               ratio: { type: number, format: float }
               count: { type: integer }
+
+    MusicNowPlayingUpsert:
+      type: object
+      required: [status, captured_at]
+      properties:
+        status:
+          type: string
+          enum: [playing, paused, idle]
+          description: 播放状态；idle 表示已停播/退出音乐会话（若 track_title 为空则保留上次曲目元数据）
+        track_title:
+          type: string
+          nullable: true
+          maxLength: 300
+        artist:
+          type: string
+          nullable: true
+          maxLength: 200
+          description: 歌手名或 B 站 UP 主名
+        album:
+          type: string
+          nullable: true
+          maxLength: 200
+        source_app:
+          type: string
+          nullable: true
+          maxLength: 64
+          example: netease
+          description: 标准应用标识，如 netease / kugou / kugou_lite / bilibili / other
+        source_package:
+          type: string
+          nullable: true
+          maxLength: 128
+          example: com.netease.cloudmusic
+        duration_ms:
+          type: integer
+          nullable: true
+          minimum: 0
+        position_ms:
+          type: integer
+          nullable: true
+          minimum: 0
+        artwork_url:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: 预留封面外链（仅允许 http/https，不传本地 content URI）
+        device_name:
+          type: string
+          nullable: true
+          maxLength: 80
+          example: OPPO PMD110
+        filter_hint:
+          type: string
+          enum: [trusted, gray_zone]
+          default: trusted
+          description: trusted=纯音乐App或命中本地强正向规则，直接接受；gray_zone=B站灰区视频，交由后端缓存/可选LLM判定
+        captured_at:
+          type: string
+          format: date-time
+
+    MusicMemberPresence:
+      type: object
+      required:
+        - user_id
+        - username
+        - display_name
+        - is_self
+        - share_now_playing
+        - share_history
+        - visible
+        - status
+        - is_stale
+      properties:
+        user_id: { type: string, format: uuid }
+        username: { type: string }
+        display_name: { type: string }
+        is_self: { type: boolean }
+        share_now_playing: { type: boolean }
+        share_history: { type: boolean }
+        visible:
+          type: boolean
+          description: 对当前请求者是否可见（is_self 或 share_now_playing=true）
+        status:
+          type: string
+          enum: [playing, paused, idle, hidden]
+          description: 当 visible=false 时固定为 hidden，且曲目字段全部返回 null
+        is_stale:
+          type: boolean
+          description: 当 status=playing 但距离上次上报超时未更新时为 true（提醒前端按最近听过处理）
+        track_title: { type: string, nullable: true }
+        artist: { type: string, nullable: true }
+        album: { type: string, nullable: true }
+        source_app: { type: string, nullable: true }
+        source_package: { type: string, nullable: true }
+        duration_ms: { type: integer, nullable: true }
+        position_ms: { type: integer, nullable: true }
+        artwork_url: { type: string, nullable: true }
+        device_name: { type: string, nullable: true }
+        captured_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    MusicNowPlayingReportResult:
+      type: object
+      required: [accepted, filter_decision, recorded_history, presence]
+      properties:
+        accepted: { type: boolean }
+        filter_decision:
+          type: string
+          enum:
+            - trusted
+            - cache_music
+            - cache_non_music
+            - llm_music
+            - llm_non_music
+            - ignored_no_llm
+            - idle
+        recorded_history: { type: boolean }
+        presence:
+          $ref: "#/components/schemas/MusicMemberPresence"
+
+    MusicNowPlayingList:
+      type: object
+      required: [server_time, items]
+      properties:
+        server_time: { type: string, format: date-time }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MusicMemberPresence"
+
+    MusicHistoryItem:
+      type: object
+      required: [id, user_id, user_display_name, track_title, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        user_display_name: { type: string }
+        track_title: { type: string }
+        artist: { type: string, nullable: true }
+        album: { type: string, nullable: true }
+        source_app: { type: string, nullable: true }
+        source_package: { type: string, nullable: true }
+        duration_ms: { type: integer, nullable: true }
+        artwork_url: { type: string, nullable: true }
+        device_name: { type: string, nullable: true }
+        started_at: { type: string, format: date-time }
+
+    MusicHistoryList:
+      type: object
+      required: [items, total, page, page_size, hidden_by_privacy]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MusicHistoryItem"
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+        hidden_by_privacy:
+          type: boolean
+          description: 当按指定对方 user_id 查询且对方关闭 share_history 时为 true
+
+    MusicSettings:
+      type: object
+      required: [share_now_playing, share_history]
+      properties:
+        share_now_playing: { type: boolean }
+        share_history: { type: boolean }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    MusicSettingsPatch:
+      type: object
+      properties:
+        share_now_playing: { type: boolean }
+        share_history: { type: boolean }

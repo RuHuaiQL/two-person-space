@@ -161,6 +161,47 @@ class DuoLedgerApi(private val sessionStore: SessionStore) {
         parse = { gson.fromJson(it, RawEventBatchResponse::class.java) }
     )
 
+    suspend fun putMusicNowPlaying(payload: MusicNowPlayingUpsert): MusicNowPlayingReportResultDto = request(
+        method = "PUT",
+        path = "/api/v1/music/now-playing",
+        jsonBody = gson.toJson(payload),
+        parse = { gson.fromJson(it, MusicNowPlayingReportResultDto::class.java) }
+    )
+
+    suspend fun getMusicNowPlaying(): MusicNowPlayingListDto = request(
+        method = "GET",
+        path = "/api/v1/music/now-playing",
+        parse = { gson.fromJson(it, MusicNowPlayingListDto::class.java) }
+    )
+
+    suspend fun getMusicHistory(
+        userId: String? = null,
+        page: Int = 1,
+        pageSize: Int = 20
+    ): MusicHistoryListDto = request(
+        method = "GET",
+        path = "/api/v1/music/history",
+        query = buildMap {
+            if (!userId.isNullOrBlank()) put("user_id", userId)
+            put("page", page.toString())
+            put("page_size", pageSize.toString())
+        },
+        parse = { gson.fromJson(it, MusicHistoryListDto::class.java) }
+    )
+
+    suspend fun getMusicSettings(): MusicSettingsDto = request(
+        method = "GET",
+        path = "/api/v1/music/settings",
+        parse = { gson.fromJson(it, MusicSettingsDto::class.java) }
+    )
+
+    suspend fun patchMusicSettings(patch: MusicSettingsPatch): MusicSettingsDto = request(
+        method = "PATCH",
+        path = "/api/v1/music/settings",
+        jsonBody = gson.toJson(patch),
+        parse = { gson.fromJson(it, MusicSettingsDto::class.java) }
+    )
+
     private fun tryRefreshBlocking(): Boolean {
         val refresh = sessionStore.refreshToken ?: return false
         val url = "${sessionStore.baseUrl}/api/v1/auth/refresh"
@@ -203,6 +244,7 @@ class DuoLedgerApi(private val sessionStore: SessionStore) {
         when (method) {
             "GET" -> reqBuilder.get()
             "POST" -> reqBuilder.post(body ?: "".toRequestBody(jsonMedia))
+            "PUT" -> reqBuilder.put(body ?: "".toRequestBody(jsonMedia))
             "PATCH" -> reqBuilder.patch(body ?: "".toRequestBody(jsonMedia))
             "DELETE" -> reqBuilder.delete()
             else -> reqBuilder.method(method, body)

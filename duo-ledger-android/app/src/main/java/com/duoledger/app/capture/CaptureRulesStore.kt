@@ -12,6 +12,38 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
+data class MusicRulesConfig(
+    @SerializedName("trusted_packages") val trustedPackages: Map<String, String> = DEFAULT_TRUSTED_PACKAGES,
+    @SerializedName("video_music_packages") val videoMusicPackages: Map<String, String> = DEFAULT_VIDEO_MUSIC_PACKAGES,
+    @SerializedName("bilibili_min_duration_sec") val bilibiliMinDurationSec: Int = 45,
+    @SerializedName("bilibili_positive_keywords") val bilibiliPositiveKeywords: List<String> = DEFAULT_BILI_POSITIVE_KEYWORDS,
+    @SerializedName("bilibili_negative_keywords") val bilibiliNegativeKeywords: List<String> = DEFAULT_BILI_NEGATIVE_KEYWORDS,
+    @SerializedName("bilibili_trusted_artists") val bilibiliTrustedArtists: List<String> = emptyList()
+) {
+    companion object {
+        val DEFAULT_TRUSTED_PACKAGES = mapOf(
+            "com.netease.cloudmusic" to "netease",
+            "com.kugou.android" to "kugou",
+            "com.kugou.android.lite" to "kugou_lite"
+        )
+        val DEFAULT_VIDEO_MUSIC_PACKAGES = mapOf(
+            "tv.danmaku.bili" to "bilibili",
+            "com.bilibili.app.in" to "bilibili",
+            "com.bilibili.app.blue" to "bilibili"
+        )
+        val DEFAULT_BILI_POSITIVE_KEYWORDS = listOf(
+            "百万豪装录音棚", "电台", "MV", "Live", "翻唱", "Cover", "纯音乐", "BGM", "OST",
+            "Hi-Res", "无损", "完整版", "歌单", "单曲循环", "循环", "歌词", "伴奏", "现场",
+            "Remix", "Lo-fi", "钢琴", "吉他", "演奏", "合唱", "音乐", "歌曲", "专辑", "试听"
+        )
+        val DEFAULT_BILI_NEGATIVE_KEYWORDS = listOf(
+            "教程", "测评", "开箱", "攻略", "解说", "vlog", "日常", "实况", "试玩",
+            "鬼畜", "搞笑", "相声", "小品", "番剧", "电影", "电视剧", "动漫", "切片",
+            "直播回放", "考研", "课程", "编程", "代码", "新闻", "科技", "数码", "游戏"
+        )
+    }
+}
+
 data class CaptureRulesConfig(
     val version: Int = 1,
     @SerializedName("updated_at") val updatedAt: String = "built-in",
@@ -21,8 +53,10 @@ data class CaptureRulesConfig(
     @SerializedName("bank_sms_signatures") val bankSmsSignatures: List<String> = DEFAULT_BANK_SMS_SIGNATURES,
     @SerializedName("payment_keywords") val paymentKeywords: List<String> = DEFAULT_PAYMENT_KEYWORDS,
     @SerializedName("otp_keywords") val otpKeywords: List<String> = DEFAULT_OTP_KEYWORDS,
-    @SerializedName("exclude_keywords") val excludeKeywords: List<String> = DEFAULT_EXCLUDE_KEYWORDS
+    @SerializedName("exclude_keywords") val excludeKeywords: List<String> = DEFAULT_EXCLUDE_KEYWORDS,
+    @SerializedName("music_rules") val musicRules: MusicRulesConfig? = null
 ) {
+    fun effectiveMusicRules(): MusicRulesConfig = musicRules ?: MusicRulesConfig()
     companion object {
         val DEFAULT_MONITORED_PACKAGES = listOf(
             "com.tencent.mm",

@@ -74,6 +74,11 @@ class KeepAliveForegroundService : Service() {
             ACTION_RELOAD_RULES -> {
                 val cfg = app.captureRulesStore.applyCachedToFilters()
                 MonitorStateBridge.appendDiagnostic(this, "独立监听进程已热重载规则 v${cfg.version}")
+                MusicSessionMonitor.forceSyncNow(this)
+            }
+            ACTION_MUSIC_RESYNC -> {
+                MusicSessionMonitor.start(this)
+                MusicSessionMonitor.forceSyncNow(this)
             }
             ACTION_FORCE_REBIND -> {
                 LedgerNotificationListenerService.ensureRebound(this, forceToggle = true)
@@ -194,6 +199,7 @@ class KeepAliveForegroundService : Service() {
         private const val ACTION_RELOAD_RULES = "com.duoledger.app.action.RELOAD_RULES"
         private const val ACTION_FLUSH_SYNC = "com.duoledger.app.action.FLUSH_SYNC"
         private const val ACTION_REBUILD_ONLY = "com.duoledger.app.action.REBUILD_ONLY"
+        private const val ACTION_MUSIC_RESYNC = "com.duoledger.app.action.MUSIC_RESYNC"
 
         @Volatile
         var isLocallyRunning: Boolean = false
@@ -248,6 +254,17 @@ class KeepAliveForegroundService : Service() {
                 action = ACTION_RELOAD_RULES
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun notifyMusicResync(context: Context) {
+            if (DuoLedgerApp.instance.sessionStore.keepAliveEnabled) {
+                val intent = Intent(context, KeepAliveForegroundService::class.java).apply {
+                    action = ACTION_MUSIC_RESYNC
+                }
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            } else {
+                MusicSessionMonitor.forceSyncNow(context)
+            }
         }
 
         fun stop(context: Context) {

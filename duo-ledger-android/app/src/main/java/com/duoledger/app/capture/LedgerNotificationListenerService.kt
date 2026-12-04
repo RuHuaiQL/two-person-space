@@ -38,18 +38,25 @@ class LedgerNotificationListenerService : NotificationListenerService() {
         localConnected = true
         MonitorStateBridge.setConnected(this, true)
         MonitorStateBridge.appendDiagnostic(this, "独立监听进程已连接到系统 (onListenerConnected)")
-        // 借系统高权限监听绑定回调，双向守护前台常驻通知
+        // 借系统高权限监听绑定回调，双向守护前台常驻通知与听歌会话监听
         KeepAliveForegroundService.ensureRunningThrottled(this)
+        MusicSessionMonitor.start(this)
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         localConnected = false
+        MusicSessionMonitor.stop()
         MonitorStateBridge.setConnected(this, false)
         MonitorStateBridge.appendDiagnostic(this, "监听服务已断开，正在尝试自动重连")
         runCatching {
             requestRebind(ComponentName(this, LedgerNotificationListenerService::class.java))
         }
+    }
+
+    override fun onDestroy() {
+        MusicSessionMonitor.stop()
+        super.onDestroy()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

@@ -150,3 +150,87 @@ data class StatsTrendDto(
     val granularity: String,
     val points: List<TrendPointDto> = emptyList()
 )
+
+data class MusicNowPlayingUpsert(
+    val status: String, // "playing" | "paused" | "idle"
+    @SerializedName("track_title") val trackTitle: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    @SerializedName("source_app") val sourceApp: String? = null,
+    @SerializedName("source_package") val sourcePackage: String? = null,
+    @SerializedName("duration_ms") val durationMs: Long? = null,
+    @SerializedName("position_ms") val positionMs: Long? = null,
+    @SerializedName("artwork_url") val artworkUrl: String? = null,
+    @SerializedName("device_name") val deviceName: String? = null,
+    @SerializedName("filter_hint") val filterHint: String = "trusted", // "trusted" | "gray_zone"
+    @SerializedName("captured_at") val capturedAt: String
+)
+
+data class MusicMemberPresenceDto(
+    @SerializedName("user_id") val userId: String,
+    val username: String,
+    @SerializedName("display_name") val displayName: String,
+    @SerializedName("is_self") val isSelf: Boolean,
+    @SerializedName("share_now_playing") val shareNowPlaying: Boolean,
+    @SerializedName("share_history") val shareHistory: Boolean,
+    val visible: Boolean,
+    val status: String, // "playing" | "paused" | "idle" | "hidden"
+    @SerializedName("is_stale") val isStale: Boolean,
+    @SerializedName("track_title") val trackTitle: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    @SerializedName("source_app") val sourceApp: String? = null,
+    @SerializedName("source_package") val sourcePackage: String? = null,
+    @SerializedName("duration_ms") val durationMs: Long? = null,
+    @SerializedName("position_ms") val positionMs: Long? = null,
+    @SerializedName("artwork_url") val artworkUrl: String? = null,
+    @SerializedName("device_name") val deviceName: String? = null,
+    @SerializedName("captured_at") val capturedAt: String? = null,
+    @SerializedName("updated_at") val updatedAt: String? = null
+)
+
+data class MusicNowPlayingReportResultDto(
+    val accepted: Boolean,
+    @SerializedName("filter_decision") val filterDecision: String,
+    @SerializedName("recorded_history") val recordedHistory: Boolean,
+    val presence: MusicMemberPresenceDto
+)
+
+data class MusicNowPlayingListDto(
+    @SerializedName("server_time") val serverTime: String,
+    val items: List<MusicMemberPresenceDto> = emptyList()
+)
+
+data class MusicHistoryItemDto(
+    val id: String,
+    @SerializedName("user_id") val userId: String,
+    @SerializedName("user_display_name") val userDisplayName: String,
+    @SerializedName("track_title") val trackTitle: String,
+    val artist: String? = null,
+    val album: String? = null,
+    @SerializedName("source_app") val sourceApp: String? = null,
+    @SerializedName("source_package") val sourcePackage: String? = null,
+    @SerializedName("duration_ms") val durationMs: Long? = null,
+    @SerializedName("artwork_url") val artworkUrl: String? = null,
+    @SerializedName("device_name") val deviceName: String? = null,
+    @SerializedName("started_at") val startedAt: String
+)
+
+data class MusicHistoryListDto(
+    val items: List<MusicHistoryItemDto> = emptyList(),
+    val total: Int = 0,
+    val page: Int = 1,
+    @SerializedName("page_size") val pageSize: Int = 20,
+    @SerializedName("hidden_by_privacy") val hiddenByPrivacy: Boolean = false
+)
+
+data class MusicSettingsDto(
+    @SerializedName("share_now_playing") val shareNowPlaying: Boolean = true,
+    @SerializedName("share_history") val shareHistory: Boolean = true,
+    @SerializedName("updated_at") val updatedAt: String? = null
+)
+
+data class MusicSettingsPatch(
+    @SerializedName("share_now_playing") val shareNowPlaying: Boolean? = null,
+    @SerializedName("share_history") val shareHistory: Boolean? = null
+)

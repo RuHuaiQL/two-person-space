@@ -57,18 +57,31 @@
         </div>
 
         <nav class="nav-list" aria-label="主导航">
-          <button class="nav-item active" data-tab="overview" type="button">
-            <span class="nav-dot"></span>
-            <span>记账总览</span>
-          </button>
-          <button class="nav-item" data-tab="transactions" type="button">
-            <span class="nav-dot"></span>
-            <span>流水明细</span>
-          </button>
+          <div class="nav-module" id="nav-module-ledger">
+            <button class="nav-module-toggle" id="ledger-module-toggle" type="button" aria-expanded="true">
+              <span class="nav-module-label">记账模块</span>
+              <span class="nav-module-chevron">▾</span>
+            </button>
+            <div class="nav-module-children" id="ledger-module-children">
+              <button class="nav-item nav-sub-item active" data-tab="overview" type="button">
+                <span class="nav-dot"></span>
+                <span>记账总览</span>
+              </button>
+              <button class="nav-item nav-sub-item" data-tab="transactions" type="button">
+                <span class="nav-dot"></span>
+                <span>流水明细</span>
+              </button>
+            </div>
+          </div>
+
           <div class="nav-divider"></div>
-          <div class="nav-placeholder" title="第二阶段拓展预留位">
-            <span>更多双人模块</span>
-            <span class="badge-soon">二期预留</span>
+
+          <div class="nav-module" id="nav-module-music">
+            <div class="nav-module-header">音乐模块</div>
+            <button class="nav-item" data-tab="music" type="button">
+              <span class="nav-dot"></span>
+              <span>正在听</span>
+            </button>
           </div>
         </nav>
       </div>
@@ -221,6 +234,67 @@
               <button id="page-prev" class="btn btn-outline btn-sm" type="button">上一页</button>
               <span id="page-indicator" class="small">1 / 1</span>
               <button id="page-next" class="btn btn-outline btn-sm" type="button">下一页</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: 音乐模块 · 正在听（功能优先极简版） -->
+      <section id="tab-music" class="tab-panel hidden">
+        <div class="music-presence-grid" id="music-presence-grid"></div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>我的听歌隐私开关</h3>
+            <span id="music-sync-meta" class="muted small">每 4 秒自动刷新（切后台自动暂停）</span>
+          </div>
+          <div class="music-privacy-row">
+            <label class="checkbox-inline">
+              <input id="music-share-now-playing" type="checkbox" checked />
+              <span>公开我正在听的歌（关闭后对方仅看到“已隐藏”）</span>
+            </label>
+            <label class="checkbox-inline">
+              <input id="music-share-history" type="checkbox" checked />
+              <span>公开我的听歌历史（关闭后对方无法查看历史记录）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>最近听歌历史</h3>
+            <div class="music-history-tools">
+              <select id="music-history-member" aria-label="按成员筛选听歌历史">
+                <option value="">全部公开成员</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="music-history-privacy-tip" class="muted small hidden" style="padding: 12px 0;">
+            对方已关闭听歌历史公开。
+          </div>
+
+          <div class="table-wrap">
+            <table class="tx-table">
+              <thead>
+                <tr>
+                  <th>开始时间</th>
+                  <th>成员</th>
+                  <th>歌曲</th>
+                  <th>歌手 / UP主</th>
+                  <th>来源</th>
+                </tr>
+              </thead>
+              <tbody id="music-history-body"></tbody>
+            </table>
+          </div>
+
+          <div class="pagination-bar">
+            <div id="music-history-total" class="muted small">共 0 条</div>
+            <div class="page-actions">
+              <button id="music-page-prev" class="btn btn-outline btn-sm" type="button">上一页</button>
+              <span id="music-page-indicator" class="small">1 / 1</span>
+              <button id="music-page-next" class="btn btn-outline btn-sm" type="button">下一页</button>
             </div>
           </div>
         </div>

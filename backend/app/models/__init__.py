@@ -122,3 +122,57 @@ class CategoryRule(Identified, Base):
     keyword: Mapped[str] = mapped_column(String(80))
     category_id: Mapped[UUID] = mapped_column(ForeignKey("categories.id", ondelete="CASCADE"))
     priority: Mapped[int] = mapped_column(server_default=text("100"))
+
+
+class MusicPresence(Base):
+    __tablename__ = "music_presence"
+    __table_args__ = (CheckConstraint("status IN ('playing', 'paused', 'idle')"),)
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    space_id: Mapped[UUID] = mapped_column(ForeignKey("spaces.id"))
+    share_now_playing: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    share_history: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    status: Mapped[str] = mapped_column(String(16), server_default="idle")
+    track_title: Mapped[str | None] = mapped_column(String(300))
+    artist: Mapped[str | None] = mapped_column(String(200))
+    album: Mapped[str | None] = mapped_column(String(200))
+    source_app: Mapped[str | None] = mapped_column(String(64))
+    source_package: Mapped[str | None] = mapped_column(String(128))
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    position_ms: Mapped[int | None] = mapped_column(BigInteger)
+    artwork_url: Mapped[str | None] = mapped_column(Text)
+    device_name: Mapped[str | None] = mapped_column(String(80))
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MusicPlayHistory(Identified, Base):
+    __tablename__ = "music_play_history"
+
+    space_id: Mapped[UUID] = mapped_column(ForeignKey("spaces.id"))
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    track_title: Mapped[str] = mapped_column(String(300))
+    artist: Mapped[str | None] = mapped_column(String(200))
+    album: Mapped[str | None] = mapped_column(String(200))
+    source_app: Mapped[str | None] = mapped_column(String(64))
+    source_package: Mapped[str | None] = mapped_column(String(128))
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    artwork_url: Mapped[str | None] = mapped_column(Text)
+    device_name: Mapped[str | None] = mapped_column(String(80))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+Index("idx_music_history_space_started", MusicPlayHistory.space_id, MusicPlayHistory.started_at.desc())
+Index("idx_music_history_user_started", MusicPlayHistory.user_id, MusicPlayHistory.started_at.desc())
+
+
+class MusicFilterCache(Base):
+    __tablename__ = "music_filter_cache"
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_package: Mapped[str] = mapped_column(String(128))
+    track_title: Mapped[str] = mapped_column(String(300))
+    artist: Mapped[str | None] = mapped_column(String(200))
+    is_music: Mapped[bool] = mapped_column(Boolean)
+    source: Mapped[str] = mapped_column(String(16), server_default="llm")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

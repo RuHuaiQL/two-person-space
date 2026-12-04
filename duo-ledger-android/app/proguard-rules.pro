@@ -4,6 +4,8 @@
 -keep class com.duoledger.app.data.** { *; }
 -keep class com.duoledger.app.capture.CaptureRulesConfig { *; }
 -keep class com.duoledger.app.capture.CaptureRulesConfig$** { *; }
+-keep class com.duoledger.app.capture.MusicRulesConfig { *; }
+-keep class com.duoledger.app.capture.MusicRulesConfig$** { *; }
 -keep class com.duoledger.app.update.ReleaseManifest { *; }
 
 # Gson generic TypeToken support
