@@ -1,42 +1,89 @@
+/*
+ * 磨砂浮光黑胶唱片音乐卡片与听歌页面
+ * Adapted from:
+ * - From Uiverse.io by Tsiangana - https://uiverse.io/Tsiangana/modern-monkey-77
+ *   MIT License, Copyright (c) Tsiangana (Tsiangana Zau)
+ * - From Uiverse.io by TheAbieza - https://uiverse.io/TheAbieza/nasty-vampirebat-71
+ *   MIT License, Copyright (c) TheAbieza
+ */
 package com.duoledger.app.ui
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -52,6 +99,15 @@ import com.duoledger.app.data.MusicSettingsPatch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private val OrbPurple = Color(0xFF8319A3)
+private val OrbMint = Color(0xFF1DD195)
+private val VinylTraySage = Color(0xFFABC4AA)
+private val VinylDiscBrown = Color(0xFF675D50)
+private val VinylCream = Color(0xFFF3DEBA)
 
 @Composable
 fun MusicScreen() {
@@ -74,6 +130,14 @@ fun MusicScreen() {
     val partner = presenceItems.firstOrNull { !it.isSelf }
     val selfPresence = presenceItems.firstOrNull { it.isSelf }
 
+    fun showTransientTip(msg: String) {
+        statusTip = msg
+        scope.launch {
+            delay(2500L)
+            if (statusTip == msg) statusTip = null
+        }
+    }
+
     fun loadAll(showSpinner: Boolean = false) {
         scope.launch {
             if (showSpinner) loading = true
@@ -90,7 +154,6 @@ fun MusicScreen() {
                 val hist = app.api.getMusicHistory(userId = targetUserId, page = 1, pageSize = 20)
                 historyItems = hist.items
                 historyHiddenByPrivacy = hist.hiddenByPrivacy
-                statusTip = null
             }.onFailure { err ->
                 statusTip = "同步失败：${err.message ?: err.javaClass.simpleName}"
             }
@@ -113,7 +176,7 @@ fun MusicScreen() {
         }
     }
 
-    // 前台每 5 秒轮询拉取一次对方听歌状态
+    // 前台每 5 秒轮询拉取一次双人听歌状态
     LaunchedEffect(historyFilter) {
         loadAll(showSpinner = true)
         while (isActive) {
@@ -127,10 +190,10 @@ fun MusicScreen() {
             .fillMaxSize()
             .background(SurfaceBg)
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -139,44 +202,92 @@ fun MusicScreen() {
                 Column {
                     Text("听歌状态", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = if (loading) "刷新中…" else "每 5 秒自动刷新 · 功能预览版",
+                        text = if (loading) "同步中…" else "双人磨砂黑胶卡片 · 每 5 秒自动刷新",
                         fontSize = 12.sp,
                         color = Color(0xFF64748B)
                     )
                 }
-                OutlinedButton(onClick = { loadAll(showSpinner = true) }) {
-                    Text("刷新")
+                OutlinedButton(
+                    onClick = { loadAll(showSpinner = true) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("刷新", fontSize = 13.sp)
                 }
             }
         }
 
         if (!statusTip.isNullOrBlank()) {
             item {
-                Text(statusTip!!, fontSize = 12.sp, color = ExpenseRed)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFEFF6FF),
+                    border = BorderStroke(1.dp, Color(0xFFBFDBFE))
+                ) {
+                    Text(
+                        text = statusTip!!,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        fontSize = 12.sp,
+                        color = PrimaryBlue
+                    )
+                }
             }
         }
 
-        // 1. 对方正在听
+        // 1. 对方磨砂黑胶卡片
         item {
-            PresenceCard(
-                title = partner?.displayName?.let { "$it 正在听" } ?: "对方正在听",
+            VinylMusicCard(
+                roleLabel = partner?.displayName?.let { "$it（对方）" } ?: "对方",
                 presence = partner,
-                emptyText = "暂未获取到对方状态"
+                isSelfCard = false,
+                onViewHistory = { historyFilter = "partner" },
+                onPrimaryAction = {
+                    loadAll(showSpinner = true)
+                    showTransientTip("已刷新对方最新听歌状态")
+                }
             )
         }
 
-        // 2. 本机捕获与隐私开关
+        // 2. 本人磨砂黑胶卡片
+        item {
+            VinylMusicCard(
+                roleLabel = selfPresence?.displayName?.let { "$it（我）" } ?: "我",
+                presence = selfPresence,
+                isSelfCard = true,
+                onViewHistory = { historyFilter = "self" },
+                onPrimaryAction = {
+                    KeepAliveForegroundService.notifyMusicResync(context)
+                    showTransientTip("正在检测本机播放…")
+                    scope.launch {
+                        delay(1200L)
+                        loadAll(showSpinner = false)
+                    }
+                },
+                onTogglePrivacy = {
+                    val next = !settings.shareNowPlaying
+                    settings = settings.copy(shareNowPlaying = next)
+                    scope.launch {
+                        runCatching {
+                            settings = app.api.patchMusicSettings(MusicSettingsPatch(shareNowPlaying = next))
+                            showTransientTip(if (next) "已开启「正在听」公开" else "已隐藏「正在听」状态")
+                            loadAll(showSpinner = false)
+                        }.onFailure { statusTip = "切换隐私失败：${it.message}" }
+                    }
+                }
+            )
+        }
+
+        // 3. 捕获诊断与隐私开关
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("本机捕获与隐私控制", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("捕获诊断与隐私开关", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
 
                     val notifGranted = LedgerNotificationListenerService.isPermissionGranted(context)
                     if (!notifGranted) {
@@ -188,19 +299,6 @@ fun MusicScreen() {
                     }
 
                     LocalCaptureSummary(localMusic = localMusic, serverSelf = selfPresence)
-
-                    Button(
-                        onClick = {
-                            KeepAliveForegroundService.notifyMusicResync(context)
-                            scope.launch {
-                                delay(1200L)
-                                loadAll(showSpinner = false)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("立即检测并上报本机播放")
-                    }
 
                     HorizontalDivider(color = Color(0xFFE2E8F0))
 
@@ -259,7 +357,7 @@ fun MusicScreen() {
             }
         }
 
-        // 3. 最近听歌历史
+        // 4. 最近听歌历史
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -345,62 +443,375 @@ fun MusicScreen() {
             }
         }
 
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(18.dp)) }
     }
 }
 
 @Composable
-private fun PresenceCard(
-    title: String,
+private fun VinylMusicCard(
+    roleLabel: String,
     presence: MusicMemberPresenceDto?,
-    emptyText: String
+    isSelfCard: Boolean,
+    onViewHistory: () -> Unit,
+    onPrimaryAction: () -> Unit,
+    onTogglePrivacy: (() -> Unit)? = null
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White)
+    val isHidden = presence != null && (!presence.visible || presence.status == "hidden")
+    val isPlayingLive = presence != null && presence.visible && presence.status == "playing" && !presence.isStale
+    val hasTrack = presence != null && !isHidden && !presence.trackTitle.isNullOrBlank()
+    val (statusLabel, statusColor) = presence?.let { presenceStatusBadge(it) } ?: ("暂无状态" to Color(0xFF94A3B8))
+
+    // 浮光光球轨道动画（仅在正在播放时漂浮，暂停时柔和淡出静止）
+    val orbTransition = rememberInfiniteTransition(label = "vinylOrbDrift")
+    val orbPhase by orbTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "orbPhase"
+    )
+    val orbAlpha by animateFloatAsState(
+        targetValue = if (isPlayingLive) 0.52f else 0.20f,
+        animationSpec = tween(420),
+        label = "orbAlpha"
+    )
+
+    val cardShape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isSelfCard) 8.dp else 12.dp,
+                shape = cardShape,
+                ambientColor = Color(0xFF1F2687).copy(alpha = 0.25f),
+                spotColor = Color(0xFF1F2687).copy(alpha = 0.25f)
+            )
+            .clip(cardShape)
+            .background(Color(0xFFE6EAF2))
     ) {
+        // 底层漂浮紫/薄荷绿光球
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val phase = if (isPlayingLive) orbPhase else 0.6f
+
+            val purpleCenter = Offset(
+                x = w * (0.28f + 0.24f * cos(phase)),
+                y = h * (0.24f + 0.20f * sin(phase))
+            )
+            val mintCenter = Offset(
+                x = w * (0.70f - 0.26f * cos(phase + 1.1f)),
+                y = h * (0.64f - 0.20f * sin(phase * 0.9f))
+            )
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(OrbPurple.copy(alpha = orbAlpha), Color.Transparent),
+                    center = purpleCenter,
+                    radius = w * 0.46f
+                ),
+                radius = w * 0.46f,
+                center = purpleCenter
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(OrbMint.copy(alpha = orbAlpha), Color.Transparent),
+                    center = mintCenter,
+                    radius = w * 0.48f
+                ),
+                radius = w * 0.48f,
+                center = mintCenter
+            )
+        }
+
+        // 磨砂玻璃前景层
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White.copy(alpha = 0.68f))
+                .border(1.dp, Color.White.copy(alpha = 0.85f), cardShape)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // 顶部胶囊状态标签
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.White.copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, Color(0xFF94A3B8).copy(alpha = 0.35f))
             ) {
-                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                if (presence != null) {
-                    val (label, color) = presenceStatusBadge(presence)
-                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = color)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
+                    Text(
+                        text = "$roleLabel · $statusLabel",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF334155)
+                    )
                 }
             }
 
-            if (presence == null) {
-                Text(emptyText, fontSize = 13.sp, color = Color(0xFF64748B))
-            } else if (!presence.visible || presence.status == "hidden") {
-                Text("对方已关闭「正在听」状态共享", fontSize = 13.sp, color = Color(0xFF64748B))
-            } else if (presence.trackTitle.isNullOrBlank()) {
-                Text("暂无播放记录", fontSize = 13.sp, color = Color(0xFF64748B))
-            } else {
-                Text(presence.trackTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                val sub = listOfNotNull(
-                    presence.artist?.takeIf { it.isNotBlank() },
+            // 中央黑胶唱机（播放时旋转+唱臂落盘，暂停/空闲时定格+唱臂抬起）
+            VinylTurntable(
+                isPlaying = isPlayingLive,
+                dimmed = isHidden
+            )
+
+            // 曲目信息
+            val titleText = when {
+                isHidden -> "已隐藏听歌状态"
+                hasTrack -> presence!!.trackTitle!!
+                else -> "暂无播放记录"
+            }
+            val subText = when {
+                isHidden -> "对方关闭了「正在听」公开开关"
+                hasTrack -> listOfNotNull(
+                    presence!!.artist?.takeIf { it.isNotBlank() },
                     presence.album?.takeIf { it.isNotBlank() }
-                ).joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(sub, fontSize = 13.sp, color = Color(0xFF475569))
+                ).joinToString(" · ").ifBlank { "未知歌手" }
+                isSelfCard -> "打开网易云 / 酷狗 / B 站放首歌试试"
+                else -> "等待对方播放音乐"
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = titleText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0F172A),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subText,
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF475569),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (hasTrack) {
+                    val metaInfo = listOfNotNull(
+                        musicAppDisplayName(presence!!.sourceApp),
+                        presence.deviceName?.takeIf { it.isNotBlank() },
+                        presence.updatedAt?.let { "更新于 ${formatLocalDateTime(it)}" }
+                    ).joinToString(" · ")
+                    if (metaInfo.isNotBlank()) {
+                        Text(
+                            text = metaInfo,
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                val info = listOfNotNull(
-                    musicAppDisplayName(presence.sourceApp),
-                    presence.deviceName?.takeIf { it.isNotBlank() },
-                    presence.updatedAt?.let { "更新于 ${formatLocalDateTime(it)}" }
-                ).joinToString(" · ")
-                if (info.isNotBlank()) {
-                    Text(info, fontSize = 12.sp, color = Color(0xFF94A3B8))
+            }
+
+            // 底部实用功能按键区（仅保留真实可用能力）
+            HorizontalDivider(color = Color(0xFF94A3B8).copy(alpha = 0.22f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isSelfCard && onTogglePrivacy != null) {
+                    val sharing = presence?.shareNowPlaying ?: true
+                    VinylActionPill(
+                        icon = if (sharing) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        label = if (sharing) "公开中" else "已隐藏",
+                        highlighted = sharing,
+                        onClick = onTogglePrivacy
+                    )
+                    VinylActionPill(
+                        icon = Icons.Default.Sync,
+                        label = "立即检测",
+                        onClick = onPrimaryAction
+                    )
+                } else {
+                    VinylActionPill(
+                        icon = Icons.Default.History,
+                        label = "TA的历史",
+                        onClick = onViewHistory
+                    )
+                    VinylActionPill(
+                        icon = Icons.Default.Refresh,
+                        label = "刷新",
+                        onClick = onPrimaryAction
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VinylTurntable(
+    isPlaying: Boolean,
+    dimmed: Boolean
+) {
+    // 暂停时停在当前旋转角度，不会瞬间跳回 0 度
+    var discAngle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastFrame = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastFrame != 0L) {
+                    val deltaSec = (frameNanos - lastFrame) / 1_000_000_000f
+                    discAngle = (discAngle + deltaSec * 135f) % 360f
+                }
+                lastFrame = frameNanos
+            }
+        }
+    }
+
+    val armAngle by animateFloatAsState(
+        targetValue = if (isPlaying) -42f else -64f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 260f),
+        label = "tonearmAngle"
+    )
+
+    val trayColor = if (dimmed) Color(0xFFBFC8BE) else VinylTraySage
+    val discColor = if (dimmed) Color(0xFF837C74) else VinylDiscBrown
+
+    Canvas(
+        modifier = Modifier
+            .size(144.dp)
+            .padding(2.dp)
+    ) {
+        val traySize = size.minDimension - 6.dp.toPx()
+        val corner = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+        val shadowOffset = 5.dp.toPx()
+
+        // 复古硬阴影底板（还原 box-shadow: 5px 5px 0 0 #675D50）
+        drawRoundRect(
+            color = VinylDiscBrown.copy(alpha = if (dimmed) 0.5f else 0.92f),
+            topLeft = Offset(shadowOffset, shadowOffset),
+            size = Size(traySize, traySize),
+            cornerRadius = corner
+        )
+        drawRoundRect(
+            color = trayColor,
+            topLeft = Offset.Zero,
+            size = Size(traySize, traySize),
+            cornerRadius = corner
+        )
+
+        val center = Offset(traySize / 2f, traySize / 2f)
+        val discRadius = traySize * 0.42f
+        val grooveRadius = traySize * 0.31f
+        val labelRadius = traySize * 0.195f
+        val spindleRadius = traySize * 0.058f
+
+        // 黑胶唱片主体与高光纹理弧（随播放顺滑旋转）
+        rotate(degrees = discAngle, pivot = center) {
+            drawCircle(
+                color = discColor,
+                radius = discRadius,
+                center = center
+            )
+            val grooveStroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            val arcTopLeft = Offset(center.x - grooveRadius, center.y - grooveRadius)
+            val arcSize = Size(grooveRadius * 2f, grooveRadius * 2f)
+            // 上下两段奶油色纹理高光弧
+            drawArc(
+                color = VinylCream,
+                startAngle = -135f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = grooveStroke
+            )
+            drawArc(
+                color = VinylCream,
+                startAngle = 45f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = grooveStroke
+            )
+            // 中心奶油标签与唱轴孔
+            drawCircle(color = VinylCream, radius = labelRadius, center = center)
+            drawCircle(color = discColor, radius = spindleRadius, center = center)
+        }
+
+        // 右下角唱臂（转轴圆 + 臂杆）
+        val pivot = Offset(traySize - 17.dp.toPx(), traySize - 17.dp.toPx())
+        rotate(degrees = armAngle, pivot = pivot) {
+            val armWidth = 8.dp.toPx()
+            val armHeight = 46.dp.toPx()
+            drawRoundRect(
+                color = VinylCream,
+                topLeft = Offset(pivot.x - armWidth / 2f, pivot.y - armHeight),
+                size = Size(armWidth, armHeight),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            )
+        }
+        drawCircle(color = VinylCream, radius = 10.dp.toPx(), center = pivot)
+        drawCircle(
+            color = VinylDiscBrown.copy(alpha = 0.35f),
+            radius = 10.dp.toPx(),
+            center = pivot,
+            style = Stroke(width = 1.5.dp.toPx())
+        )
+    }
+}
+
+@Composable
+private fun VinylActionPill(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        !enabled -> Color.White.copy(alpha = 0.32f)
+        highlighted -> PrimaryBlue.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.72f)
+    }
+    val fg = when {
+        !enabled -> Color(0xFF94A3B8)
+        highlighted -> PrimaryBlue
+        else -> Color(0xFF1E293B)
+    }
+    val borderColor = if (highlighted && enabled) {
+        PrimaryBlue.copy(alpha = 0.32f)
+    } else {
+        Color(0xFF94A3B8).copy(alpha = 0.32f)
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(14.dp), tint = fg)
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
     }
 }
 
@@ -421,8 +832,8 @@ private fun LocalCaptureSummary(
         val currentApp = localMusic.sourceApp.ifBlank { serverSelf?.sourceApp.orEmpty() }
 
         Text(
-            text = if (currentTitle.isBlank()) "本机当前：未检测到音乐播放"
-            else "本机识别：$currentTitle${if (currentArtist.isNotBlank()) " - $currentArtist" else ""}",
+            text = if (currentTitle.isBlank()) "本机捕获：未检测到音乐播放"
+            else "本机捕获：$currentTitle${if (currentArtist.isNotBlank()) " - $currentArtist" else ""}",
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium
         )

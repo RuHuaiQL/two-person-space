@@ -74,6 +74,7 @@ const state = {
 };
 
 let musicPollTimer = null;
+let lastMusicCardsSignature = "";
 
 const $ = (id) => document.getElementById(id);
 
@@ -652,59 +653,145 @@ function musicStatusInfo(item) {
   return { text: "最近听过", cls: "" };
 }
 
+/*
+ * 磨砂浮光黑胶唱片卡片渲染与交互
+ * Adapted from:
+ * - From Uiverse.io by Tsiangana - https://uiverse.io/Tsiangana/modern-monkey-77
+ *   MIT License, Copyright (c) Tsiangana (Tsiangana Zau)
+ * - From Uiverse.io by TheAbieza - https://uiverse.io/TheAbieza/nasty-vampirebat-71
+ *   MIT License, Copyright (c) TheAbieza
+ */
+function buildVinylCardHtml(item) {
+  const badge = musicStatusInfo(item);
+  const roleLabel = item.is_self ? `${item.display_name}（我）` : `${item.display_name}（对方）`;
+  const isPlayingLive = Boolean(item.visible && item.status === "playing" && !item.is_stale);
+  const isHidden = Boolean(!item.visible || item.status === "hidden");
+  const hasTrack = Boolean(!isHidden && item.track_title);
+
+  let trackTitleText = "暂无播放记录";
+  let artistText = item.is_self ? "打开网易云 / 酷狗 / B 站放首歌试试" : "等待对方播放音乐";
+  let metaText = "";
+
+  if (isHidden) {
+    trackTitleText = "已隐藏听歌状态";
+    artistText = "对方关闭了「正在听」公开开关";
+  } else if (hasTrack) {
+    trackTitleText = item.track_title;
+    artistText = [item.artist, item.album].filter(Boolean).join(" · ") || "未知歌手";
+    metaText = [
+      musicAppLabel(item.source_app),
+      item.device_name,
+      item.updated_at ? `更新于 ${formatDateTime(item.updated_at)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  const rightActionBtn = item.is_self
+    ? `
+      <button class="dl-vinyl-btn ${item.share_now_playing ? "is-active" : ""}" data-action="toggle-privacy" type="button">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+          ${
+            item.share_now_playing
+              ? '<path d="M16 8s-3-5.5-8-5.5S0 8 0 8s3 5.5 8 5.5S16 8 16 8zM1.173 8a13.133 13.133 0 0 1 1.66-2.043C4.12 4.668 5.88 3.5 8 3.5c2.12 0 3.879 1.168 5.168 2.457A13.133 13.133 0 0 1 14.828 8c-.058.087-.122.183-.195.288-.335.48-.83 1.12-1.465 1.755C11.879 11.332 10.119 12.5 8 12.5c-2.12 0-3.879-1.168-5.168-2.457A13.134 13.134 0 0 1 1.172 8z"/><path d="M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/>'
+              : '<path d="M13.359 11.238C15.06 9.72 16 8 16 8s-3-5.5-8-5.5a7.028 7.028 0 0 0-2.79.588l.77.771A5.944 5.944 0 0 1 8 3.5c2.12 0 3.879 1.168 5.168 2.457A13.134 13.134 0 0 1 14.828 8c-.058.087-.122.183-.195.288-.335.48-.83 1.12-1.465 1.755-.165.165-.337.328-.517.486l.708.709z"/><path d="M11.297 9.176a3.5 3.5 0 0 0-4.474-4.474l.823.823a2.5 2.5 0 0 1 2.829 2.829l.822.822zm-2.943 1.299.822.822a3.5 3.5 0 0 1-4.474-4.474l.823.823a2.5 2.5 0 0 0 2.829 2.829z"/><path d="M3.35 5.47c-.18.16-.353.322-.518.487A13.134 13.134 0 0 0 1.172 8l.195.288c.335.48.83 1.12 1.465 1.755C4.121 11.332 5.881 12.5 8 12.5c.716 0 1.39-.133 2.02-.36l.77.772A7.029 7.029 0 0 1 8 13.5C3 13.5 0 8 0 8s.939-1.721 2.641-3.238l.708.709zm10.296 8.884-12-12 .708-.708 12 12-.708.708z"/>'
+          }
+        </svg>
+        <span>${item.share_now_playing ? "公开中" : "已隐藏"}</span>
+      </button>
+    `
+    : `
+      <button class="dl-vinyl-btn" data-action="refresh" type="button">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+          <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
+          <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/>
+        </svg>
+        <span>立即刷新</span>
+      </button>
+    `;
+
+  return `
+    <article class="dl-vinyl-card ${item.is_self ? "is-self" : "is-partner"} ${isPlayingLive ? "is-playing" : ""} ${isHidden ? "is-hidden" : ""}" data-user-id="${escapeHtml(item.user_id)}">
+      <div class="dl-vinyl-orb dl-vinyl-orb-purple"></div>
+      <div class="dl-vinyl-orb dl-vinyl-orb-mint"></div>
+      <div class="dl-vinyl-glass">
+        <span class="dl-vinyl-pill">
+          <span class="dl-vinyl-pill-dot ${badge.cls}"></span>
+          <span>${escapeHtml(roleLabel)} · ${badge.text}</span>
+        </span>
+
+        <div class="dl-turntable" aria-hidden="true">
+          <div class="dl-turntable-plate">
+            <div class="dl-turntable-disc">
+              <div class="dl-turntable-groove">
+                <div class="dl-turntable-label">
+                  <div class="dl-turntable-center"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dl-turntable-arm">
+            <div class="dl-turntable-arm-rect"></div>
+            <div class="dl-turntable-arm-circ"></div>
+          </div>
+        </div>
+
+        <div class="dl-vinyl-info">
+          <div class="dl-vinyl-track" title="${escapeHtml(trackTitleText)}">${escapeHtml(trackTitleText)}</div>
+          <div class="dl-vinyl-artist" title="${escapeHtml(artistText)}">${escapeHtml(artistText)}</div>
+          ${metaText ? `<div class="dl-vinyl-meta">${escapeHtml(metaText)}</div>` : ""}
+        </div>
+
+        <div class="dl-vinyl-actions">
+          <button class="dl-vinyl-btn" data-action="history" data-user-id="${escapeHtml(item.user_id)}" type="button">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+              <path d="M12 13c0 1.105-1.12 2-2.5 2S7 14.105 7 13s1.12-2 2.5-2 2.5.895 2.5 2z"/>
+              <path d="M12 3v10h-1V3h1z" fill-rule="evenodd"/>
+              <path d="M11 2.82a1 1 0 0 1 .804-.98l3-.6A1 1 0 0 1 16 2.22V4l-5 1V2.82z"/>
+              <path d="M0 11.5a.5.5 0 0 1 .5-.5H4a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5zm0-4A.5.5 0 0 1 .5 7H8a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5zm0-4A.5.5 0 0 1 .5 3H8a.5.5 0 0 1 0 1H.5a.5.5 0 0 1-.5-.5z" fill-rule="evenodd"/>
+            </svg>
+            <span>${item.is_self ? "我的历史" : "TA的历史"}</span>
+          </button>
+          ${rightActionBtn}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
 function renderMusicPresence() {
   const grid = $("music-presence-grid");
   if (!grid) return;
 
   const sorted = [...state.musicPresence].sort((a, b) => Number(a.is_self) - Number(b.is_self));
   if (!sorted.length) {
-    grid.innerHTML = `<div class="music-card"><div class="muted">暂无成员状态</div></div>`;
+    lastMusicCardsSignature = "";
+    grid.innerHTML = `<div class="dl-vinyl-card"><div class="dl-vinyl-glass"><div class="muted">暂无成员状态</div></div></div>`;
     return;
   }
 
-  grid.innerHTML = sorted
-    .map((item) => {
-      const badge = musicStatusInfo(item);
-      const roleLabel = item.is_self ? `${item.display_name}（我）` : `${item.display_name}（对方）`;
+  // 仅在状态/歌名/隐私/更新时间变化时重建 DOM，防止 4 秒轮询打断黑胶旋转与浮光动画
+  const signature = JSON.stringify(
+    sorted.map((i) => [
+      i.user_id,
+      i.display_name,
+      i.visible,
+      i.share_now_playing,
+      i.status,
+      i.is_stale,
+      i.track_title,
+      i.artist,
+      i.album,
+      i.source_app,
+      i.device_name,
+      i.updated_at,
+    ])
+  );
 
-      let bodyHtml = "";
-      if (!item.visible || item.status === "hidden") {
-        bodyHtml = `<div class="muted">对方已关闭「正在听」状态公开</div>`;
-      } else if (!item.track_title) {
-        bodyHtml = `<div class="muted">暂无播放记录</div>`;
-      } else {
-        const subParts = [item.artist, item.album].filter(Boolean);
-        const progressParts = [];
-        if (item.position_ms !== null && item.position_ms !== undefined && item.duration_ms) {
-          progressParts.push(`${formatDurationMs(item.position_ms)} / ${formatDurationMs(item.duration_ms)}`);
-        } else if (item.duration_ms) {
-          progressParts.push(`时长 ${formatDurationMs(item.duration_ms)}`);
-        }
-        const metaParts = [
-          musicAppLabel(item.source_app),
-          item.device_name,
-          ...progressParts,
-          item.updated_at ? `更新于 ${formatDateTime(item.updated_at)}` : "",
-        ].filter(Boolean);
-
-        bodyHtml = `
-          <div class="music-track-title">${escapeHtml(item.track_title)}</div>
-          ${subParts.length ? `<div class="music-track-sub">${escapeHtml(subParts.join(" · "))}</div>` : ""}
-          ${metaParts.length ? `<div class="music-track-meta">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
-        `;
-      }
-
-      return `
-        <div class="music-card ${item.is_self ? "" : "is-partner"}">
-          <div class="music-card-head">
-            <span class="music-member-name">${escapeHtml(roleLabel)}</span>
-            <span class="music-status-pill ${badge.cls}">${badge.text}</span>
-          </div>
-          ${bodyHtml}
-        </div>
-      `;
-    })
-    .join("");
+  if (signature !== lastMusicCardsSignature) {
+    lastMusicCardsSignature = signature;
+    grid.innerHTML = sorted.map(buildVinylCardHtml).join("");
+  }
 }
 
 function renderMusicHistoryMemberSelect() {
@@ -957,6 +1044,38 @@ function bindEvents() {
     } catch (err) {
       e.target.checked = !checked;
       showToast(err.message || "保存隐私设置失败");
+    }
+  });
+
+  $("music-presence-grid")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".dl-vinyl-btn");
+    if (!btn || btn.disabled) return;
+    const action = btn.dataset.action;
+
+    if (action === "history") {
+      const uid = btn.dataset.userId || "";
+      state.musicHistoryUserId = uid;
+      state.musicHistoryPage = 1;
+      const sel = $("music-history-member");
+      if (sel) sel.value = uid;
+      await loadMusicData();
+      $("music-history-body")?.closest(".panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (action === "refresh") {
+      await loadMusicData();
+      showToast("已刷新最新听歌状态");
+    } else if (action === "toggle-privacy") {
+      const next = !state.musicSettings.share_now_playing;
+      try {
+        state.musicSettings = await apiFetch("/api/v1/music/settings", {
+          method: "PATCH",
+          body: JSON.stringify({ share_now_playing: next }),
+        });
+        $("music-share-now-playing").checked = Boolean(state.musicSettings.share_now_playing);
+        showToast(next ? "已开启「正在听」状态公开" : "已关闭「正在听」状态公开");
+        await loadMusicData({ silent: true });
+      } catch (err) {
+        showToast(err.message || "切换公开状态失败");
+      }
     }
   });
 

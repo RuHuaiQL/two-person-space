@@ -401,80 +401,374 @@ input:focus, select:focus {
   padding: 9px 12px;
 }
 
-/* 音乐模块（功能优先极简样式） */
+/*
+ * 音乐模块 · 磨砂浮光黑胶唱片卡片
+ * Adapted from:
+ * - From Uiverse.io by Tsiangana - https://uiverse.io/Tsiangana/modern-monkey-77
+ *   MIT License, Copyright (c) Tsiangana (Tsiangana Zau)
+ * - From Uiverse.io by TheAbieza - https://uiverse.io/TheAbieza/nasty-vampirebat-71
+ *   MIT License, Copyright (c) TheAbieza
+ */
 .music-presence-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 20px;
+  margin-bottom: 18px;
 }
 
-.music-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 18px 20px;
+.dl-vinyl-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #E6EAF2;
+  min-height: 332px;
+  box-shadow: 0 12px 32px -8px rgba(31, 38, 135, 0.22);
+  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 240ms ease;
+}
+
+.dl-vinyl-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 38px -10px rgba(31, 38, 135, 0.28);
+}
+
+.dl-vinyl-card.is-partner {
+  box-shadow: 0 14px 36px -8px rgba(30, 64, 175, 0.28);
+}
+
+.dl-vinyl-orb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 400ms ease;
+}
+
+.dl-vinyl-orb-purple {
+  width: 112px;
+  height: 112px;
+  background-color: rgb(131, 25, 163);
+  filter: blur(18px) drop-shadow(0 0 14px rgba(131, 25, 163, 0.85));
+  opacity: 0.68;
+  top: 28px;
+  left: 24px;
+  animation: dl-vinyl-orb-one 6.5s ease-in-out infinite;
+}
+
+.dl-vinyl-orb-mint {
+  width: 116px;
+  height: 116px;
+  background-color: rgb(29, 209, 149);
+  filter: blur(18px) drop-shadow(0 0 14px rgba(29, 209, 149, 0.85));
+  opacity: 0.68;
+  top: 150px;
+  left: 56%;
+  animation: dl-vinyl-orb-two 6.5s ease-in-out infinite;
+}
+
+.dl-vinyl-card:not(.is-playing) .dl-vinyl-orb {
+  opacity: 0.3;
+  animation-play-state: paused;
+}
+
+@keyframes dl-vinyl-orb-one {
+  0% {
+    top: 24px;
+    left: 14%;
+  }
+  25% {
+    top: 76px;
+    left: 34%;
+  }
+  50% {
+    top: 138px;
+    left: 56%;
+  }
+  75% {
+    top: 54px;
+    left: 62%;
+  }
+  100% {
+    top: 24px;
+    left: 14%;
+  }
+}
+
+@keyframes dl-vinyl-orb-two {
+  0% {
+    top: 168px;
+    left: 58%;
+  }
+  25% {
+    top: 96px;
+    left: 28%;
+  }
+  50% {
+    top: 130px;
+    left: 14%;
+  }
+  75% {
+    top: 72px;
+    left: 52%;
+  }
+  100% {
+    top: 168px;
+    left: 58%;
+  }
+}
+
+.dl-vinyl-glass {
+  position: relative;
+  z-index: 10;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  padding: 18px 22px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.music-card.is-partner {
-  border-color: rgba(30, 64, 175, 0.28);
-}
-
-.music-card-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
+  text-align: center;
   gap: 10px;
 }
 
-.music-member-name {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ink-2);
-}
-
-.music-status-pill {
+.dl-vinyl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.55);
   font-size: 12px;
   font-weight: 600;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--surface-alt);
-  color: var(--muted);
+  color: rgba(51, 65, 85, 0.92);
 }
 
-.music-status-pill.playing {
-  background: #DCFCE7;
-  color: #15803D;
+.dl-vinyl-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94A3B8;
 }
 
-.music-status-pill.paused {
-  background: #DBEAFE;
-  color: #1D4ED8;
+.dl-vinyl-pill-dot.playing {
+  background: #16A34A;
+  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.22);
 }
 
-.music-status-pill.stale {
-  background: #FEF3C7;
-  color: #B45309;
+.dl-vinyl-pill-dot.paused {
+  background: #2563EB;
 }
 
-.music-track-title {
-  font-size: 19px;
+.dl-vinyl-pill-dot.stale {
+  background: #D97706;
+}
+
+/* 黑胶唱机核心部件 */
+.dl-turntable {
+  width: 146px;
+  height: 146px;
+  background-color: #ABC4AA;
+  border-radius: 16px;
+  position: relative;
+  box-shadow: 5px 5px 0 0 #675D50, 0 10px 22px -10px rgba(15, 23, 42, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px auto 2px;
+  flex-shrink: 0;
+}
+
+.dl-vinyl-card.is-hidden .dl-turntable {
+  filter: grayscale(0.45);
+  opacity: 0.78;
+}
+
+.dl-turntable-plate {
+  width: fit-content;
+}
+
+.dl-turntable-disc,
+.dl-turntable-groove,
+.dl-turntable-label,
+.dl-turntable-center {
+  border-radius: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dl-turntable-disc {
+  width: 122px;
+  height: 122px;
+  background: radial-gradient(circle at 35% 30%, #7A7062 0%, #675D50 55%, #554C41 100%);
+  animation: dl-vinyl-spin 2.6s linear infinite;
+  animation-play-state: paused;
+}
+
+.dl-vinyl-card.is-playing .dl-turntable-disc {
+  animation-play-state: running;
+}
+
+@keyframes dl-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.dl-turntable-groove {
+  width: 90px;
+  height: 90px;
+  border-top: 3px solid #F3DEBA;
+  border-bottom: 3px solid #F3DEBA;
+  border-left: 3px solid #675D50;
+  border-right: 3px solid #675D50;
+}
+
+.dl-turntable-label {
+  width: 56px;
+  height: 56px;
+  background-color: #F3DEBA;
+  position: relative;
+  overflow: hidden;
+}
+
+.dl-turntable-center {
+  width: 16px;
+  height: 16px;
+  background-color: #675D50;
+}
+
+.dl-turntable-arm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  width: fit-content;
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  transform-origin: center bottom;
+  transform: rotate(-64deg);
+  transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.dl-vinyl-card.is-playing .dl-turntable-arm {
+  transform: rotate(-42deg);
+}
+
+.dl-turntable-arm-circ {
+  width: 20px;
+  height: 20px;
+  background-color: #F3DEBA;
+  border: 2px solid rgba(103, 93, 80, 0.25);
+  border-radius: 100%;
+  z-index: 2;
+}
+
+.dl-turntable-arm-rect {
+  width: 8px;
+  height: 46px;
+  border-radius: 4px;
+  background-color: #F3DEBA;
+  box-shadow: 0 2px 6px rgba(103, 93, 80, 0.28);
+  position: absolute;
+  bottom: 4px;
+}
+
+.dl-vinyl-info {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-height: 62px;
+}
+
+.dl-vinyl-track {
+  max-width: 100%;
+  font-size: 16px;
   font-weight: 700;
-  color: var(--ink);
+  color: rgba(15, 23, 42, 0.9);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   word-break: break-word;
 }
 
-.music-track-sub {
-  font-size: 13px;
-  color: var(--ink-2);
+.dl-vinyl-artist {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(51, 65, 85, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.music-track-meta {
+.dl-vinyl-meta {
+  font-size: 11.5px;
+  color: rgba(71, 85, 105, 0.72);
+}
+
+.dl-vinyl-actions {
+  width: 100%;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dl-vinyl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(255, 255, 255, 0.62);
+  color: rgba(30, 41, 59, 0.86);
   font-size: 12px;
-  color: var(--muted);
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 180ms ease, transform 180ms ease, border-color 180ms ease;
+}
+
+.dl-vinyl-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(30, 64, 175, 0.36);
+  transform: translateY(-1px);
+}
+
+.dl-vinyl-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.dl-vinyl-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.dl-vinyl-btn.is-active {
+  background: rgba(30, 64, 175, 0.12);
+  border-color: rgba(30, 64, 175, 0.34);
+  color: var(--primary);
+}
+
+.dl-vinyl-btn svg {
+  flex-shrink: 0;
 }
 
 .music-privacy-row {
