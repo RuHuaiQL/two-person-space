@@ -178,7 +178,8 @@ async def test_gray_zone_keeps_previous_presence_and_caches_llm_results(ledger, 
         title = data["title"]
         if title == "Timeout":
             raise httpx.ReadTimeout("test timeout")
-        content = ("not json" if title == "Malformed" else json.dumps({"is_music": title == "Cover Live"}))
+        category = "music" if title == "Cover Live" else "gaming"
+        content = "not json" if title == "Malformed" else json.dumps({"category": category, "is_music": True})
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
     monkeypatch.setattr(music, "httpx", SimpleNamespace(

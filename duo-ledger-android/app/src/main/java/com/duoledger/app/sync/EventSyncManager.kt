@@ -11,6 +11,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.duoledger.app.DuoLedgerApp
+import com.duoledger.app.capture.LedgerNotificationListenerService
+import com.duoledger.app.capture.MonitorStateBridge
 import com.duoledger.app.data.DuoLedgerApi
 import com.duoledger.app.data.PendingEventStore
 import com.duoledger.app.data.SessionStore
@@ -78,6 +80,17 @@ class EventSyncWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val app = DuoLedgerApp.instance
+
+        // 15 分钟周期自愈看门狗：若被 OPPO o-kill 或荣耀 iAware 强杀，利用系统级 WorkManager 后台安全重绑监听服务
+        if (app.sessionStore.isLoggedIn() &&
+            app.sessionStore.keepAliveEnabled &&
+            LedgerNotificationListenerService.isPermissionGranted(applicationContext) &&
+            !MonitorStateBridge.snapshot(applicationContext).listenerConnected
+        ) {
+            MonitorStateBridge.appendDiagnostic(applicationContext, "周期看门狗检测到监听已断开，正在后台自动重连…")
+            LedgerNotificationListenerService.ensureRebound(applicationContext, forceToggle = false)
+        }
+
         // Android's validation probes can fail even when the ledger API is reachable.
         val connectivity = applicationContext.getSystemService(ConnectivityManager::class.java)
         val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)

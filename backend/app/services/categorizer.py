@@ -86,22 +86,30 @@ async def classify_with_ai(
         "direction": request.direction,
         "allowed_categories": list(request.categories),
     }
+    body = {"model": settings.llm_model, "temperature": 0, "messages": [
+        {"role": "system", "content": "从 allowed_categories 选择最合适的一项。只输出分类名。"},
+        {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+    ]}
+    model = settings.llm_model.casefold()
+    if "glm-4.7" in model or "glm-4.5" in model:
+        body["thinking"] = {"type": "disabled"}
+    timeout = 8
     try:
-        async with asyncio.timeout(5):
-            async with httpx.AsyncClient(timeout=5) as client:
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(
                     f"{settings.llm_base_url.rstrip('/')}/chat/completions",
                     headers={"Authorization": f"Bearer {settings.llm_api_key.get_secret_value()}"},
-                    json={"model": settings.llm_model, "messages": [
-                        {"role": "system", "content": "从 allowed_categories 选择最合适的一项。只输出分类名。"},
-                        {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
-                    ]},
+                    json=body,
                 )
                 response.raise_for_status()
                 name = response.json()["choices"][0]["message"]["content"]
     except (TimeoutError, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         return
-    if not isinstance(name, str) or (category_id := request.categories.get(name.strip())) is None:
+    if not isinstance(name, str):
+        return
+    name = re.sub(r"""^[\s"'“”‘’]+|[\s"'“”‘’]+$""", "", name)
+    if (category_id := request.categories.get(name)) is None:
         return
 
     # A later manual correction or a merge with better data wins over the async result.

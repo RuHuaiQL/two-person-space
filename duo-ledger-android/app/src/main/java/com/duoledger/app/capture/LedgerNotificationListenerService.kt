@@ -36,6 +36,7 @@ class LedgerNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         localConnected = true
+        activeInstance = this
         MonitorStateBridge.setConnected(this, true)
         MonitorStateBridge.appendDiagnostic(this, "独立监听进程已连接到系统 (onListenerConnected)")
         // 借系统高权限监听绑定回调，双向守护前台常驻通知与听歌会话监听
@@ -46,6 +47,7 @@ class LedgerNotificationListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         localConnected = false
+        if (activeInstance === this) activeInstance = null
         MusicSessionMonitor.stop()
         MonitorStateBridge.setConnected(this, false)
         MonitorStateBridge.appendDiagnostic(this, "监听服务已断开，正在尝试自动重连")
@@ -55,12 +57,14 @@ class LedgerNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         MusicSessionMonitor.stop()
         super.onDestroy()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn ?: return
+        MusicSessionMonitor.onMediaNotificationChanged(this, sbn)
         // Android 14+ 用户点“全部清除”可能清掉常驻通知，监听服务感知后立刻自动补发
         if (sbn.packageName == packageName && sbn.id == KeepAliveForegroundService.NOTIFICATION_ID) {
             val app = DuoLedgerApp.instance
@@ -84,6 +88,7 @@ class LedgerNotificationListenerService : NotificationListenerService() {
         // 任何系统通知到达时轻量检查保活服务是否被回收，若掉线则柔和补拉（90 秒防抖）
         if (pkg != packageName) {
             KeepAliveForegroundService.ensureRunningThrottled(this)
+            MusicSessionMonitor.onMediaNotificationChanged(this, sbn)
         }
 
         // 处理自检探针通知：验证 Android 系统 -> 独立 :monitor 服务的真实回调通路
@@ -235,7 +240,15 @@ class LedgerNotificationListenerService : NotificationListenerService() {
         private var localConnected: Boolean = false
 
         @Volatile
+        private var activeInstance: LedgerNotificationListenerService? = null
+
+        @Volatile
         private var lastForceToggleMs: Long = 0L
+
+        fun activeNotificationsSnapshot(): List<StatusBarNotification> {
+            val svc = activeInstance ?: return emptyList()
+            return runCatching { svc.activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
+        }
 
         fun isPermissionGranted(context: Context): Boolean {
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")

@@ -16,6 +16,7 @@ data class MusicRulesConfig(
     @SerializedName("trusted_packages") val trustedPackages: Map<String, String> = DEFAULT_TRUSTED_PACKAGES,
     @SerializedName("video_music_packages") val videoMusicPackages: Map<String, String> = DEFAULT_VIDEO_MUSIC_PACKAGES,
     @SerializedName("bilibili_min_duration_sec") val bilibiliMinDurationSec: Int = 45,
+    @SerializedName("bilibili_dwell_sec") val bilibiliDwellSec: Int = 15,
     @SerializedName("bilibili_positive_keywords") val bilibiliPositiveKeywords: List<String> = DEFAULT_BILI_POSITIVE_KEYWORDS,
     @SerializedName("bilibili_negative_keywords") val bilibiliNegativeKeywords: List<String> = DEFAULT_BILI_NEGATIVE_KEYWORDS,
     @SerializedName("bilibili_trusted_artists") val bilibiliTrustedArtists: List<String> = emptyList()
@@ -28,18 +29,22 @@ data class MusicRulesConfig(
         )
         val DEFAULT_VIDEO_MUSIC_PACKAGES = mapOf(
             "tv.danmaku.bili" to "bilibili",
+            "tv.danmaku.bilibilihd" to "bilibili",
             "com.bilibili.app.in" to "bilibili",
             "com.bilibili.app.blue" to "bilibili"
         )
         val DEFAULT_BILI_POSITIVE_KEYWORDS = listOf(
-            "百万豪装录音棚", "电台", "MV", "Live", "翻唱", "Cover", "纯音乐", "BGM", "OST",
-            "Hi-Res", "无损", "完整版", "歌单", "单曲循环", "循环", "歌词", "伴奏", "现场",
+            "百万豪装录音棚", "电台", "MV", "Live", "Live现场", "翻唱", "Cover", "纯音乐", "BGM", "OST",
+            "Hi-Res", "无损", "完整版", "歌单", "单曲循环", "循环歌单", "歌词", "伴奏",
+            "演唱会", "演唱", "歌会", "独唱", "原唱", "清唱",
             "Remix", "Lo-fi", "钢琴", "吉他", "演奏", "合唱", "音乐", "歌曲", "专辑", "试听"
         )
         val DEFAULT_BILI_NEGATIVE_KEYWORDS = listOf(
             "教程", "测评", "开箱", "攻略", "解说", "vlog", "日常", "实况", "试玩",
-            "鬼畜", "搞笑", "相声", "小品", "番剧", "电影", "电视剧", "动漫", "切片",
-            "直播回放", "考研", "课程", "编程", "代码", "新闻", "科技", "数码", "游戏"
+            "鬼畜", "搞笑", "相声", "小品", "番剧", "电影", "电视剧", "动漫", "短剧", "切片",
+            "直播回放", "考研", "课程", "编程", "代码", "新闻", "科技", "数码", "游戏",
+            "mvp", "美食", "纪录片", "手工", "绘本", "绘画", "文化素养", "穿搭", "美妆", "吃播", "探店",
+            "晚排", "午排", "早排", "排位", "四跑", "四抓", "OB位", "正在直播中", "第五人格", "电竞", "直播间"
         )
     }
 }

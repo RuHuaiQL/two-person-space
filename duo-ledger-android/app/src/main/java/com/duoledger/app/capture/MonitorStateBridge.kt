@@ -18,7 +18,8 @@ data class LocalMusicSnapshot(
     val artist: String = "",
     val sourceApp: String = "",
     val lastDecision: String = "",
-    val updatedMs: Long = 0L
+    val updatedMs: Long = 0L,
+    val activeSessionsDebug: String = ""
 )
 
 data class MonitorSnapshot(
@@ -51,6 +52,7 @@ object MonitorStateBridge {
     private const val KEY_MUSIC_APP = "monitor_music_app"
     private const val KEY_MUSIC_DECISION = "monitor_music_decision"
     private const val KEY_MUSIC_UPDATED_MS = "monitor_music_updated_ms"
+    private const val KEY_MUSIC_SESSIONS_DEBUG = "monitor_music_sessions_debug"
 
     private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
 
@@ -97,19 +99,22 @@ object MonitorStateBridge {
         trackTitle: String?,
         artist: String?,
         sourceApp: String?,
-        decision: String
+        decision: String,
+        activeSessionsDebug: String? = null
     ) {
         val store = DuoLedgerApp.instance.pendingEventStore
-        store.putKvBatch(
-            mapOf(
-                KEY_MUSIC_STATUS to status,
-                KEY_MUSIC_TITLE to (trackTitle ?: ""),
-                KEY_MUSIC_ARTIST to (artist ?: ""),
-                KEY_MUSIC_APP to (sourceApp ?: ""),
-                KEY_MUSIC_DECISION to decision,
-                KEY_MUSIC_UPDATED_MS to System.currentTimeMillis().toString()
-            )
+        val batch = linkedMapOf<String, String?>(
+            KEY_MUSIC_STATUS to status,
+            KEY_MUSIC_TITLE to (trackTitle ?: ""),
+            KEY_MUSIC_ARTIST to (artist ?: ""),
+            KEY_MUSIC_APP to (sourceApp ?: ""),
+            KEY_MUSIC_DECISION to decision,
+            KEY_MUSIC_UPDATED_MS to System.currentTimeMillis().toString()
         )
+        if (activeSessionsDebug != null) {
+            batch[KEY_MUSIC_SESSIONS_DEBUG] = activeSessionsDebug
+        }
+        store.putKvBatch(batch)
         notifyUi(context)
     }
 
@@ -121,7 +126,8 @@ object MonitorStateBridge {
             artist = store.getKv(KEY_MUSIC_ARTIST).orEmpty(),
             sourceApp = store.getKv(KEY_MUSIC_APP).orEmpty(),
             lastDecision = store.getKv(KEY_MUSIC_DECISION).orEmpty(),
-            updatedMs = store.getKv(KEY_MUSIC_UPDATED_MS)?.toLongOrNull() ?: 0L
+            updatedMs = store.getKv(KEY_MUSIC_UPDATED_MS)?.toLongOrNull() ?: 0L,
+            activeSessionsDebug = store.getKv(KEY_MUSIC_SESSIONS_DEBUG).orEmpty()
         )
     }
 
@@ -183,7 +189,14 @@ object MonitorStateBridge {
                         ApplicationExitInfo.REASON_ANR -> "无响应(ANR)"
                         ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "权限变更重启"
                         ApplicationExitInfo.REASON_FREEZER -> "系统冻结回收"
-                        else -> "系统治理/其他(${info.reason})"
+                        else -> {
+                            val d = info.description.orEmpty()
+                            when {
+                                d.contains("o-kill", ignoreCase = true) -> "OPPO Athena 后台查杀"
+                                d.contains("iAware", ignoreCase = true) -> "荣耀 iAware 后台清理"
+                                else -> "系统治理/其他(${info.reason})"
+                            }
+                        }
                     }
                     val desc = info.description?.takeIf { it.isNotBlank() }?.let { " · ${it.take(36)}" }.orEmpty()
                     "[$ts] [$procTag] $reasonCn$desc"

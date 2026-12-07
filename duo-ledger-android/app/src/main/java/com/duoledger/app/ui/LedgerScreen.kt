@@ -1,5 +1,7 @@
 package com.duoledger.app.ui
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -62,7 +65,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToLong
 
@@ -531,12 +538,18 @@ private fun ManualEntryDialog(
     onDismiss: () -> Unit,
     onSubmit: (ManualTransactionCreate) -> Unit
 ) {
+    val context = LocalContext.current
     var amountStr by remember { mutableStateOf("") }
     var merchant by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var direction by remember { mutableStateOf("expense") }
+    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var selectedTime by remember { mutableStateOf(LocalTime.now().withSecond(0).withNano(0)) }
     val filteredCats = categories.filter { it.direction == direction }
     var selectedCatId by remember(direction) { mutableStateOf(filteredCats.firstOrNull()?.id) }
+
+    val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd") }
+    val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
     val dirItems = remember {
         listOf(
@@ -573,6 +586,41 @@ private fun ManualEntryDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            DatePickerDialog(
+                                context,
+                                { _, y, m, d -> selectedDate = LocalDate.of(y, m + 1, d) },
+                                selectedDate.year,
+                                selectedDate.monthValue - 1,
+                                selectedDate.dayOfMonth
+                            ).show()
+                        },
+                        modifier = Modifier.weight(1.25f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text("日期 ${selectedDate.format(dateFmt)}", fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            TimePickerDialog(
+                                context,
+                                { _, h, min -> selectedTime = LocalTime.of(h, min) },
+                                selectedTime.hour,
+                                selectedTime.minute,
+                                true
+                            ).show()
+                        },
+                        modifier = Modifier.weight(0.75f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Text(selectedTime.format(timeFmt), fontSize = 12.sp, maxLines = 1)
+                    }
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(filteredCats) { cat ->
                         FilterChip(
@@ -596,15 +644,20 @@ private fun ManualEntryDialog(
                 val yuan = amountStr.toDoubleOrNull() ?: return@Button
                 val cents = (yuan * 100.0).roundToLong()
                 if (cents <= 0) return@Button
+                val occurredIso = ZonedDateTime.of(
+                    selectedDate,
+                    selectedTime,
+                    ZoneId.systemDefault()
+                ).toOffsetDateTime().toString()
                 onSubmit(
                     ManualTransactionCreate(
                         amountCents = cents,
                         direction = direction,
                         categoryId = selectedCatId,
-                        merchant = merchant.trim().ifBlank { "现金消费" },
+                        merchant = merchant.trim().ifBlank { if (direction == "income") "现金收入" else "现金消费" },
                         accountName = "现金",
                         note = note.trim().ifBlank { null },
-                        occurredAt = OffsetDateTime.now().toString()
+                        occurredAt = occurredIso
                     )
                 )
             }) { Text("保存") }

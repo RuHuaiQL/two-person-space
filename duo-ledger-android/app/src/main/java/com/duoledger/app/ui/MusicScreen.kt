@@ -844,6 +844,13 @@ private fun LocalCaptureSummary(
         if (detail.isNotBlank()) {
             Text(detail, fontSize = 12.sp, color = Color(0xFF64748B))
         }
+        if (localMusic.activeSessionsDebug.isNotBlank()) {
+            Text(
+                text = localMusic.activeSessionsDebug,
+                fontSize = 11.sp,
+                color = Color(0xFF94A3B8)
+            )
+        }
     }
 }
 
