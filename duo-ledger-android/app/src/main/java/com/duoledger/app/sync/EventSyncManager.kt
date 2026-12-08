@@ -10,7 +10,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.duoledger.app.DuoLedgerApp
+import com.duoledger.app.capture.KeepAliveForegroundService
 import com.duoledger.app.capture.LedgerNotificationListenerService
 import com.duoledger.app.capture.MonitorStateBridge
 import com.duoledger.app.data.DuoLedgerApi
@@ -40,7 +42,9 @@ class EventSyncManager(
             runCatching { flushQueueNow() }
         }
         if (DuoLedgerApp.instance.isMainProcess) {
-            val req = OneTimeWorkRequestBuilder<EventSyncWorker>().build()
+            val req = OneTimeWorkRequestBuilder<EventSyncWorker>()
+                .setInputData(workDataOf(EventSyncWorker.KEY_TRIGGER_SOURCE to EventSyncWorker.SOURCE_IMMEDIATE))
+                .build()
             WorkManager.getInstance(context)
                 .enqueueUniqueWork("duoledger_sync_now", ExistingWorkPolicy.REPLACE, req)
         }
@@ -48,7 +52,9 @@ class EventSyncManager(
 
     fun schedulePeriodicSync() {
         if (!DuoLedgerApp.instance.isMainProcess) return
-        val req = PeriodicWorkRequestBuilder<EventSyncWorker>(15, TimeUnit.MINUTES).build()
+        val req = PeriodicWorkRequestBuilder<EventSyncWorker>(15, TimeUnit.MINUTES)
+            .setInputData(workDataOf(EventSyncWorker.KEY_TRIGGER_SOURCE to EventSyncWorker.SOURCE_PERIODIC))
+            .build()
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork("duoledger_sync_periodic", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
@@ -81,14 +87,20 @@ class EventSyncWorker(
     override suspend fun doWork(): Result {
         val app = DuoLedgerApp.instance
 
-        // 15 分钟周期自愈看门狗：若被 OPPO o-kill 或荣耀 iAware 强杀，利用系统级 WorkManager 后台安全重绑监听服务
-        if (app.sessionStore.isLoggedIn() &&
-            app.sessionStore.keepAliveEnabled &&
-            LedgerNotificationListenerService.isPermissionGranted(applicationContext) &&
-            !MonitorStateBridge.snapshot(applicationContext).listenerConnected
-        ) {
-            MonitorStateBridge.appendDiagnostic(applicationContext, "周期看门狗检测到监听已断开，正在后台自动重连…")
-            LedgerNotificationListenerService.ensureRebound(applicationContext, forceToggle = false)
+        // 仅真正的 15 分钟周期任务才执行看门狗自愈，避免前台打开 App 触发的一次性同步冒领“15分看门狗”日志
+        val isPeriodicWatchdog = inputData.getString(KEY_TRIGGER_SOURCE) != SOURCE_IMMEDIATE
+        if (isPeriodicWatchdog && app.sessionStore.isLoggedIn() && app.sessionStore.keepAliveEnabled) {
+            KeepAliveForegroundService.scheduleWatchdogAlarm(applicationContext)
+            if (LedgerNotificationListenerService.isPermissionGranted(applicationContext) &&
+                !MonitorStateBridge.snapshot(applicationContext).listenerConnected
+            ) {
+                MonitorStateBridge.appendDiagnostic(applicationContext, "周期看门狗检测到监听断开，正在后台同步重连…")
+                LedgerNotificationListenerService.ensureReboundSuspending(
+                    context = applicationContext,
+                    forceToggle = false,
+                    callerTag = "15分看门狗"
+                )
+            }
         }
 
         // Android's validation probes can fail even when the ledger API is reachable.
@@ -100,5 +112,11 @@ class EventSyncWorker(
 
         val (_, error) = app.syncManager.flushQueueNow()
         return if (error == null) Result.success() else Result.retry()
+    }
+
+    companion object {
+        const val KEY_TRIGGER_SOURCE = "trigger_source"
+        const val SOURCE_PERIODIC = "periodic"
+        const val SOURCE_IMMEDIATE = "immediate"
     }
 }

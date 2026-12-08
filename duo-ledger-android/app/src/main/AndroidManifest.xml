@@ -65,17 +65,19 @@
             </intent-filter>
         </receiver>
 
-        <!-- 开机自启恢复保活服务（独立 :monitor 进程） -->
+        <!-- 开机自启 & OTA 覆盖更新后自动恢复保活与监听（独立 :monitor 进程） -->
         <receiver
             android:name=".capture.BootCompletedReceiver"
             android:exported="true"
             android:process=":monitor">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 
-        <!-- 后台保活唤醒 & 常驻通知被清空自动补发接收器（独立 :monitor 进程） -->
+        <!-- 后台保活唤醒、30 分钟备份看门狗 & 常驻通知自动补发接收器（独立 :monitor 进程） -->
         <receiver
             android:name=".capture.MonitorReviveReceiver"
             android:exported="false"
@@ -83,6 +85,7 @@
             <intent-filter>
                 <action android:name="com.duoledger.app.ACTION_REVIVE_MONITOR" />
                 <action android:name="com.duoledger.app.ACTION_REBUILD_NOTIFICATION" />
+                <action android:name="com.duoledger.app.ACTION_WATCHDOG_ALARM" />
             </intent-filter>
         </receiver>
 

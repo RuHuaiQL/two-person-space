@@ -12,13 +12,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -81,12 +76,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.duoledger.app.DuoLedgerApp
 import com.duoledger.app.capture.KeepAliveForegroundService
 import com.duoledger.app.capture.LedgerNotificationListenerService
@@ -113,7 +111,12 @@ private val VinylCream = Color(0xFFF3DEBA)
 fun MusicScreen() {
     val app = DuoLedgerApp.instance
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
+    var isForeground by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
 
     var presenceItems by remember { mutableStateOf<List<MusicMemberPresenceDto>>(emptyList()) }
     var settings by remember { mutableStateOf(MusicSettingsDto()) }
@@ -162,6 +165,40 @@ fun MusicScreen() {
         }
     }
 
+    suspend fun pollNowPlayingOnly(refreshHistory: Boolean) {
+        runCatching {
+            val prevSig = presenceItems.joinToString("|") { "${it.userId}:${it.status}:${it.trackTitle}:${it.updatedAt}" }
+            val nowList = app.api.getMusicNowPlaying()
+            presenceItems = nowList.items
+            val nextSig = nowList.items.joinToString("|") { "${it.userId}:${it.status}:${it.trackTitle}:${it.updatedAt}" }
+
+            if (refreshHistory || prevSig != nextSig) {
+                val targetUserId = when (historyFilter) {
+                    "partner" -> nowList.items.firstOrNull { !it.isSelf }?.userId
+                    "self" -> nowList.items.firstOrNull { it.isSelf }?.userId
+                    else -> null
+                }
+                val hist = app.api.getMusicHistory(userId = targetUserId, page = 1, pageSize = 20)
+                historyItems = hist.items
+                historyHiddenByPrivacy = hist.hiddenByPrivacy
+            }
+        }
+        localMusic = MonitorStateBridge.readLocalMusic()
+    }
+
+    // 绑定 Activity 生命周期：切到后台或息屏时立即暂停轮询与动画，避免触发 ColorOS/MagicOS 耗电强停
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isForeground = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // 监听 :monitor 进程跨进程广播，实时刷新本机识别结果
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -176,12 +213,15 @@ fun MusicScreen() {
         }
     }
 
-    // 前台每 5 秒轮询拉取一次双人听歌状态
-    LaunchedEffect(historyFilter) {
-        loadAll(showSpinner = true)
+    // 仅在前台可见 (RESUMED) 时每 5 秒轻量轮询；切后台或锁屏自动停止零网络请求
+    LaunchedEffect(historyFilter, isForeground) {
+        if (!isForeground) return@LaunchedEffect
+        loadAll(showSpinner = presenceItems.isEmpty())
+        var tick = 0
         while (isActive) {
             delay(5_000L)
-            loadAll(showSpinner = false)
+            tick++
+            pollNowPlayingOnly(refreshHistory = (tick % 6 == 0))
         }
     }
 
@@ -239,6 +279,7 @@ fun MusicScreen() {
                 roleLabel = partner?.displayName?.let { "$it（对方）" } ?: "对方",
                 presence = partner,
                 isSelfCard = false,
+                animate = isForeground,
                 onViewHistory = { historyFilter = "partner" },
                 onPrimaryAction = {
                     loadAll(showSpinner = true)
@@ -253,6 +294,7 @@ fun MusicScreen() {
                 roleLabel = selfPresence?.displayName?.let { "$it（我）" } ?: "我",
                 presence = selfPresence,
                 isSelfCard = true,
+                animate = isForeground,
                 onViewHistory = { historyFilter = "self" },
                 onPrimaryAction = {
                     KeepAliveForegroundService.notifyMusicResync(context)
@@ -452,26 +494,33 @@ private fun VinylMusicCard(
     roleLabel: String,
     presence: MusicMemberPresenceDto?,
     isSelfCard: Boolean,
+    animate: Boolean,
     onViewHistory: () -> Unit,
     onPrimaryAction: () -> Unit,
     onTogglePrivacy: (() -> Unit)? = null
 ) {
     val isHidden = presence != null && (!presence.visible || presence.status == "hidden")
     val isPlayingLive = presence != null && presence.visible && presence.status == "playing" && !presence.isStale
+    val shouldAnimate = animate && isPlayingLive
     val hasTrack = presence != null && !isHidden && !presence.trackTitle.isNullOrBlank()
     val (statusLabel, statusColor) = presence?.let { presenceStatusBadge(it) } ?: ("暂无状态" to Color(0xFF94A3B8))
 
-    // 浮光光球轨道动画（仅在正在播放时漂浮，暂停时柔和淡出静止）
-    val orbTransition = rememberInfiniteTransition(label = "vinylOrbDrift")
-    val orbPhase by orbTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orbPhase"
-    )
+    // 浮光光球轨道动画（仅在前台可见且正在播放时逐帧漂浮，切后台或暂停立刻停帧省电）
+    var orbPhase by remember { mutableFloatStateOf(0.6f) }
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) return@LaunchedEffect
+        var lastFrame = 0L
+        val radPerSec = (2.0 * PI / 6.8).toFloat()
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastFrame != 0L) {
+                    val deltaSec = (frameNanos - lastFrame) / 1_000_000_000f
+                    orbPhase = (orbPhase + deltaSec * radPerSec) % (2.0 * PI).toFloat()
+                }
+                lastFrame = frameNanos
+            }
+        }
+    }
     val orbAlpha by animateFloatAsState(
         targetValue = if (isPlayingLive) 0.52f else 0.20f,
         animationSpec = tween(420),
@@ -562,9 +611,9 @@ private fun VinylMusicCard(
                 }
             }
 
-            // 中央黑胶唱机（播放时旋转+唱臂落盘，暂停/空闲时定格+唱臂抬起）
+            // 中央黑胶唱机（仅前台播放时旋转+唱臂落盘，后台或暂停时定格零耗电）
             VinylTurntable(
-                isPlaying = isPlayingLive,
+                isPlaying = shouldAnimate,
                 dimmed = isHidden
             )
 

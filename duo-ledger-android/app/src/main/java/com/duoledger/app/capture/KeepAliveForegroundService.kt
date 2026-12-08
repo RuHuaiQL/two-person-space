@@ -97,6 +97,9 @@ class KeepAliveForegroundService : Service() {
         }
 
         startPeriodicFlushLoop()
+        if (app.sessionStore.isLoggedIn() && app.sessionStore.keepAliveEnabled) {
+            scheduleWatchdogAlarm(applicationContext)
+        }
         return START_STICKY
     }
 
@@ -270,6 +273,7 @@ class KeepAliveForegroundService : Service() {
         fun stop(context: Context) {
             isLocallyRunning = false
             cancelReviveAlarm(context)
+            cancelWatchdogAlarm(context)
             context.stopService(Intent(context, KeepAliveForegroundService::class.java))
         }
 
@@ -282,10 +286,30 @@ class KeepAliveForegroundService : Service() {
             }
         }
 
+        /**
+         * 30 分钟独立 AlarmManager 备份看门狗（绕开 MagicOS 对 JobScheduler/WorkManager 的过度延迟）：
+         * 存活时仅耗时 <2ms 核对状态并续约，被杀时走后台合法的 ensureReboundSuspending 自愈复活。
+         */
+        fun scheduleWatchdogAlarm(context: Context, delayMs: Long = 30 * 60 * 1000L) {
+            runCatching {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val pi = watchdogPendingIntent(context)
+                val triggerAt = SystemClock.elapsedRealtime() + delayMs
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
+        }
+
         private fun cancelReviveAlarm(context: Context) {
             runCatching {
                 val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 am.cancel(revivePendingIntent(context))
+            }
+        }
+
+        private fun cancelWatchdogAlarm(context: Context) {
+            runCatching {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                am.cancel(watchdogPendingIntent(context))
             }
         }
 
@@ -296,6 +320,18 @@ class KeepAliveForegroundService : Service() {
             return PendingIntent.getBroadcast(
                 context,
                 2001,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
+
+        private fun watchdogPendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, MonitorReviveReceiver::class.java).apply {
+                action = MonitorReviveReceiver.ACTION_WATCHDOG_ALARM
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                2003,
                 intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )

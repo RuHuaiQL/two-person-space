@@ -258,46 +258,95 @@ class LedgerNotificationListenerService : NotificationListenerService() {
         }
 
         fun ensureRebound(context: Context, forceToggle: Boolean = false) {
+            rebindScope.launch {
+                ensureReboundSuspending(context, forceToggle = forceToggle, callerTag = "前台")
+            }
+        }
+
+        /**
+         * 可挂起等待的安全重连流程（供 WorkManager / AlarmManager / BroadcastReceiver 同步 await，
+         * 防止后台进程在 delay 期间提前退出或冻结导致组件卡在 DISABLED 状态）：
+         * 1. 若发现组件被误留在 DISABLED 状态，先无条件恢复 ENABLED；
+         * 2. 先温和调用 requestRebind 并轮询最多 1.2s；
+         * 3. 仍未连上时，在 try/finally 保护下执行原子 DISABLED->ENABLED 切换再 requestRebind，确保永不残留 DISABLED。
+         */
+        suspend fun ensureReboundSuspending(
+            context: Context,
+            forceToggle: Boolean = false,
+            callerTag: String = "看门狗"
+        ): Boolean {
             val appCtx = context.applicationContext
+            val cn = ComponentName(appCtx, LedgerNotificationListenerService::class.java)
+            val pm = appCtx.packageManager
+
+            // 自愈检查：绝不允许监听组件残留于 DISABLED 状态
+            runCatching {
+                if (pm.getComponentEnabledSetting(cn) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                    pm.setComponentEnabledSetting(
+                        cn,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                    MonitorStateBridge.appendDiagnostic(appCtx, "⚠ 检测到监听组件异常停用，已自动恢复启用")
+                }
+            }
+
             if (!isPermissionGranted(appCtx)) {
                 localConnected = false
                 MonitorStateBridge.setConnected(appCtx, false)
-                return
+                return false
             }
-            if (MonitorStateBridge.snapshot(appCtx).listenerConnected && !forceToggle) return
+            if (MonitorStateBridge.snapshot(appCtx).listenerConnected && !forceToggle) return true
 
-            val cn = ComponentName(appCtx, LedgerNotificationListenerService::class.java)
             runCatching { requestRebind(cn) }
 
-            rebindScope.launch {
-                if (!forceToggle) {
-                    delay(850L)
-                    if (MonitorStateBridge.snapshot(appCtx).listenerConnected) return@launch
+            if (!forceToggle) {
+                repeat(6) {
+                    delay(200L)
+                    if (MonitorStateBridge.snapshot(appCtx).listenerConnected) {
+                        MonitorStateBridge.appendDiagnostic(appCtx, "✅ [$callerTag] 已温和重连独立监听进程")
+                        return true
+                    }
                 }
-                val now = System.currentTimeMillis()
-                if (!forceToggle && (now - lastForceToggleMs) < 10_000L) return@launch
-                lastForceToggleMs = now
+            }
 
-                MonitorStateBridge.appendDiagnostic(appCtx, "正在执行组件切换强制重连…")
-                runCatching {
-                    val pm = appCtx.packageManager
+            val now = System.currentTimeMillis()
+            if (!forceToggle && (now - lastForceToggleMs) < 60_000L) {
+                return MonitorStateBridge.snapshot(appCtx).listenerConnected
+            }
+            lastForceToggleMs = now
+
+            MonitorStateBridge.appendDiagnostic(appCtx, "[$callerTag] 正在执行组件切换强制重连…")
+            runCatching {
+                try {
                     pm.setComponentEnabledSetting(
                         cn,
                         PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                         PackageManager.DONT_KILL_APP
                     )
                     delay(180L)
+                } finally {
                     pm.setComponentEnabledSetting(
                         cn,
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                         PackageManager.DONT_KILL_APP
                     )
-                    delay(120L)
-                    requestRebind(cn)
-                }.onFailure { err ->
-                    MonitorStateBridge.appendDiagnostic(appCtx, "强制重连调用异常：${err.message}")
+                }
+                delay(150L)
+                requestRebind(cn)
+            }.onFailure { err ->
+                MonitorStateBridge.appendDiagnostic(appCtx, "[$callerTag] 强制重连异常：${err.message}")
+            }
+
+            repeat(8) {
+                delay(200L)
+                if (MonitorStateBridge.snapshot(appCtx).listenerConnected) {
+                    MonitorStateBridge.appendDiagnostic(appCtx, "✅ [$callerTag] 强制重连成功，监听已恢复")
+                    return true
                 }
             }
+            MonitorStateBridge.appendDiagnostic(appCtx, "⚠ [$callerTag] 本轮重连暂未就绪，等待下轮巡检")
+            return false
         }
 
         fun sendSelfProbeNotification(context: Context) {

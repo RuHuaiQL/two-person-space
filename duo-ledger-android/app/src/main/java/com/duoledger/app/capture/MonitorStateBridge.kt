@@ -179,26 +179,28 @@ object MonitorStateBridge {
                 .map { info ->
                     val ts = Instant.ofEpochMilli(info.timestamp).atZone(zone).format(fmt)
                     val procTag = if (info.processName.endsWith(":monitor")) ":monitor" else "主界面"
-                    val reasonCn = when (info.reason) {
-                        ApplicationExitInfo.REASON_LOW_MEMORY -> "系统内存不足回收(LMK)"
-                        ApplicationExitInfo.REASON_USER_REQUESTED -> "用户划掉/系统停止"
-                        ApplicationExitInfo.REASON_USER_STOPPED -> "用户强行停止"
-                        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "系统判定高耗电/资源超限查杀"
-                        ApplicationExitInfo.REASON_CRASH,
-                        ApplicationExitInfo.REASON_CRASH_NATIVE -> "应用崩溃"
-                        ApplicationExitInfo.REASON_ANR -> "无响应(ANR)"
-                        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "权限变更重启"
-                        ApplicationExitInfo.REASON_FREEZER -> "系统冻结回收"
-                        else -> {
-                            val d = info.description.orEmpty()
-                            when {
-                                d.contains("o-kill", ignoreCase = true) -> "OPPO Athena 后台查杀"
-                                d.contains("iAware", ignoreCase = true) -> "荣耀 iAware 后台清理"
-                                else -> "系统治理/其他(${info.reason})"
-                            }
+                    val descRaw = info.description.orEmpty()
+                    val isForceStop = descRaw.contains("FORCE STOP", ignoreCase = true) ||
+                        descRaw.startsWith("stop ", ignoreCase = true)
+                    val reasonCn = when {
+                        isForceStop -> "强行停止(FORCE STOP，会清空看门狗)"
+                        descRaw.contains("o-kill(40)", ignoreCase = true) -> "OPPO Athena 划卡/任务清理"
+                        descRaw.contains("o-kill", ignoreCase = true) -> "OPPO Athena 后台查杀"
+                        descRaw.contains("iAware", ignoreCase = true) -> "荣耀 iAware 后台清理"
+                        else -> when (info.reason) {
+                            ApplicationExitInfo.REASON_LOW_MEMORY -> "系统内存不足回收(LMK)"
+                            ApplicationExitInfo.REASON_USER_REQUESTED -> "用户划掉/系统停止"
+                            ApplicationExitInfo.REASON_USER_STOPPED -> "强行停止(USER_STOPPED，会清空看门狗)"
+                            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "系统判定高耗电/资源超限查杀"
+                            ApplicationExitInfo.REASON_CRASH,
+                            ApplicationExitInfo.REASON_CRASH_NATIVE -> "应用崩溃"
+                            ApplicationExitInfo.REASON_ANR -> "无响应(ANR)"
+                            ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "权限变更重启"
+                            ApplicationExitInfo.REASON_FREEZER -> "系统冻结回收"
+                            else -> "系统治理/其他(${info.reason})"
                         }
                     }
-                    val desc = info.description?.takeIf { it.isNotBlank() }?.let { " · ${it.take(36)}" }.orEmpty()
+                    val desc = descRaw.takeIf { it.isNotBlank() }?.let { " · ${it.take(36)}" }.orEmpty()
                     "[$ts] [$procTag] $reasonCn$desc"
                 }
         }.getOrDefault(emptyList())

@@ -34,8 +34,8 @@ android {
         applicationId = "com.duoledger.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.4.4"
+        versionCode = 16
+        versionName = "1.4.6"
         buildConfigField("String", "DEFAULT_BASE_URL", "\"$defaultBaseUrl\"")
     }
 
