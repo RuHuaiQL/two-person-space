@@ -76,9 +76,9 @@ import kotlin.math.sign
 fun MagicBentoCard(
     modifier: Modifier = Modifier,
     orderIndex: Int = 0,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 20.dp,
     darkHero: Boolean = false,
-    glowColor: Color = if (darkHero) Color(0xFF93C5FD) else PrimaryBlue,
+    glowColor: Color = if (darkHero) LimeAccent else PrimaryBlue,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -124,7 +124,7 @@ fun MagicBentoCard(
 
     val surfaceBrush = if (darkHero) {
         Brush.linearGradient(
-            colors = listOf(Color(0xFF1E40AF), Color(0xFF1D4ED8), Color(0xFF2563EB))
+            colors = listOf(Color(0xFF1B1730), Color(0xFF2D2560), Color(0xFF5A3FE0))
         )
     } else {
         Brush.verticalGradient(
@@ -135,7 +135,7 @@ fun MagicBentoCard(
     val rimColor = if (darkHero) {
         Color.White.copy(alpha = 0.18f)
     } else {
-        Color(0xFF0F172A).copy(alpha = 0.075f)
+        Color.White.copy(alpha = 0.9f)
     }
 
     Box(
@@ -148,10 +148,10 @@ fun MagicBentoCard(
                 scaleY = s
             }
             .shadow(
-                elevation = if (darkHero) 8.dp else 3.dp,
+                elevation = if (darkHero) 14.dp else 6.dp,
                 shape = shape,
-                ambientColor = Color(0xFF0F172A).copy(alpha = 0.14f),
-                spotColor = Color(0xFF0F172A).copy(alpha = 0.16f)
+                ambientColor = PrimaryBlue.copy(alpha = if (darkHero) 0.30f else 0.10f),
+                spotColor = PrimaryBlue.copy(alpha = if (darkHero) 0.36f else 0.14f)
             )
             .clip(shape)
             .background(surfaceBrush)

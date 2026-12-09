@@ -2,37 +2,45 @@ package com.duoledger.app.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -47,10 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duoledger.app.DuoLedgerApp
@@ -66,7 +78,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -102,6 +113,8 @@ private enum class DatePreset(val label: String) {
     }
 }
 
+private enum class StatsChartTab { TREND, CATEGORY }
+
 @Composable
 fun LedgerScreen() {
     val app = DuoLedgerApp.instance
@@ -111,6 +124,7 @@ fun LedgerScreen() {
     var categories by remember { mutableStateOf<List<CategoryDto>>(emptyList()) }
     var selectedUserId by remember { mutableStateOf("") } // "" 表示全部成员
     var selectedPreset by remember { mutableStateOf(DatePreset.THIS_MONTH) }
+    var selectedChartTab by remember { mutableStateOf(StatsChartTab.TREND) }
     var summary by remember { mutableStateOf<StatsSummaryDto?>(null) }
     var trend by remember { mutableStateOf<StatsTrendDto?>(null) }
     var transactions by remember { mutableStateOf<List<TransactionDto>>(emptyList()) }
@@ -176,7 +190,9 @@ fun LedgerScreen() {
     }
 
     val memberItems = remember(members) {
-        listOf(JellyRadioItem("", "全部成员")) + members.map { JellyRadioItem(it.id, it.displayName) }
+        listOf(JellyRadioItem("", "全部成员")) + members.map {
+            JellyRadioItem(it.id, friendlyMemberName(it.displayName, it.username))
+        }
     }
     val presetItems = remember {
         DatePreset.entries.map { JellyRadioItem(it, it.label) }
@@ -185,35 +201,31 @@ fun LedgerScreen() {
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 顶部标题与刷新
+            // 1. 极简三段式顶栏
             item(key = "header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("${selectedPreset.label}双人账本", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("$startDate 至 $endDate", fontSize = 12.sp, color = Color(0xFF64748B))
-                    }
-                    IconButton(onClick = { reload() }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新")
-                    }
-                }
+                ModuleTopBar(
+                    title = "账本概览",
+                    subtitle = "$startDate 至 $endDate",
+                    leadingIcon = Icons.Rounded.ReceiptLong,
+                    leadingTint = PrimaryBlue,
+                    trailingIcon = Icons.Rounded.Refresh,
+                    trailingSpinning = loading,
+                    onTrailingClick = { reload() },
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                )
             }
 
-            // JellyRadio 成员筛选 + 时间快捷筛选
+            // 2. 成员 + 时间筛选胶囊
             item(key = "filters") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     JellyRadioGroup(
                         items = memberItems,
                         selectedValue = selectedUserId,
                         onSelect = { selectedUserId = it },
+                        activeColor = PrimaryBlue,
                         height = 34.dp,
                         fontSize = 13.sp,
                         horizontalPadding = 14.dp
@@ -222,7 +234,8 @@ fun LedgerScreen() {
                         items = presetItems,
                         selectedValue = selectedPreset,
                         onSelect = { selectedPreset = it },
-                        activeColor = Color(0xFF0F172A),
+                        activeColor = InkDark,
+                        activeTextColor = LimeAccent,
                         height = 30.dp,
                         fontSize = 12.sp,
                         horizontalPadding = 12.dp,
@@ -231,84 +244,38 @@ fun LedgerScreen() {
                 }
             }
 
-            // MagicBento 汇总主卡
-            item(key = "hero_kpi") {
-                MagicBentoCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    orderIndex = 0,
-                    darkHero = true
+            // 3. 紫韵净结余主卡 + 淡紫/淡珊瑚双色收支小卡（呼应参考图左+中屏）
+            item(key = "hero_and_kpis") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("${selectedPreset.label}支出", color = Color(0xFFBFDBFE), fontSize = 12.sp)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = formatYuan(summary?.totalExpenseCents ?: 0),
-                                    color = Color.White,
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("${selectedPreset.label}收入", color = Color(0xFFBFDBFE), fontSize = 12.sp)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = formatYuan(summary?.totalIncomeCents ?: 0),
-                                    color = Color(0xFF86EFAC),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "净结余 ${formatYuan(summary?.netCents ?: 0, showPlus = true)} · ${summary?.transactionCount ?: 0} 笔",
-                                    color = Color(0xFFDBEAFE),
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                        }
-
-                        val byMember = summary?.byMember.orEmpty()
-                        val totalMemberExp = byMember.sumOf { it.expenseCents }
-                        if (byMember.size >= 2 && totalMemberExp > 0L) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            val barColors = listOf(Color(0xFF93C5FD), Color(0xFF5EEAD4), Color(0xFFFCD34D))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.White.copy(alpha = 0.16f))
-                            ) {
-                                byMember.forEachIndexed { idx, m ->
-                                    val w = (m.expenseCents.toFloat() / totalMemberExp).coerceAtLeast(0.02f)
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(w)
-                                            .fillMaxSize()
-                                            .background(barColors[idx % barColors.size])
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                byMember.forEach { m ->
-                                    val pct = ((m.expenseCents.toFloat() / totalMemberExp) * 100f).toInt()
-                                    Text(
-                                        text = "${m.displayName} ${formatYuan(m.expenseCents)} ($pct%)",
-                                        color = Color(0xFFE0F2FE),
-                                        fontSize = 11.5.sp
-                                    )
-                                }
-                            }
-                        }
+                    LedgerGradientHeroCard(
+                        presetLabel = selectedPreset.label,
+                        summary = summary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PastelStatTile(
+                            label = "${selectedPreset.label}收入",
+                            value = formatYuan(summary?.totalIncomeCents ?: 0L),
+                            icon = Icons.Rounded.ArrowDownward,
+                            containerColor = LilacSoft,
+                            iconBgColor = PrimaryBlue,
+                            valueColor = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PastelStatTile(
+                            label = "${selectedPreset.label}支出",
+                            value = formatYuan(summary?.totalExpenseCents ?: 0L),
+                            icon = Icons.Rounded.ArrowUpward,
+                            containerColor = PeachSoft,
+                            iconBgColor = ExpenseRed,
+                            valueColor = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -319,41 +286,92 @@ fun LedgerScreen() {
                         text = errorMsg!!,
                         color = ExpenseRed,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
             }
 
-            // 收支趋势折线图
-            item(key = "trend_chart") {
-                TrendLineChartCard(
-                    trend = trend,
-                    orderIndex = 1,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+            // 4. 统计区（分段切换收支趋势 / 分类占比，呼应参考图中屏 Statistics）
+            item(key = "stats_section") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "收支统计",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = selectedPreset.label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PrimaryBlue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(LilacSoft)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    SegmentedPillSwitch(
+                        options = listOf(
+                            StatsChartTab.TREND to "收支趋势",
+                            StatsChartTab.CATEGORY to "支出占比"
+                        ),
+                        selected = selectedChartTab,
+                        onSelect = { selectedChartTab = it },
+                        activeColorProvider = { tab ->
+                            if (tab == StatsChartTab.TREND) PrimaryBlue else ExpenseRed
+                        }
+                    )
+                    Crossfade(
+                        targetState = selectedChartTab,
+                        animationSpec = tween(220),
+                        label = "ledgerChartCrossfade"
+                    ) { tab ->
+                        if (tab == StatsChartTab.TREND) {
+                            TrendLineChartCard(
+                                trend = trend,
+                                orderIndex = 1
+                            )
+                        } else {
+                            CategoryDonutChartCard(
+                                categories = summary?.byCategory.orEmpty(),
+                                categoryColorMap = categoryColorMap,
+                                orderIndex = 1
+                            )
+                        }
+                    }
+                }
             }
 
-            // 支出分类占比饼状图
-            item(key = "category_donut") {
-                CategoryDonutChartCard(
-                    categories = summary?.byCategory.orEmpty(),
-                    categoryColorMap = categoryColorMap,
-                    orderIndex = 2,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            // 流水列表标题
+            // 5. 流水明细标题
             item(key = "tx_heading") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("流水明细", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
-                    Text("共 ${transactions.size} 笔", fontSize = 12.sp, color = Color(0xFF64748B))
+                    Text(
+                        text = "流水明细",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "共 ${transactions.size} 笔",
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
 
@@ -365,52 +383,66 @@ fun LedgerScreen() {
                             .padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = PrimaryBlue)
                     }
                 }
             } else if (transactions.isEmpty()) {
                 item(key = "empty") {
-                    MagicBentoCard(
+                    SoftSurfaceCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        orderIndex = 3
+                            .padding(horizontal = 18.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(26.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 "当前时间段暂无流水，支付后会自动同步，或点右下角 + 手动记一笔",
-                                color = Color(0xFF64748B),
+                                color = TextSecondary,
                                 fontSize = 13.sp
                             )
                         }
                     }
                 }
             } else {
-                itemsIndexed(transactions, key = { _, it -> it.id }) { idx, tx ->
-                    TransactionRowCard(
+                itemsIndexed(transactions, key = { _, it -> it.id }) { _, tx ->
+                    LedgerTxItemCard(
                         tx = tx,
-                        orderIndex = (idx + 3).coerceAtMost(8),
+                        categoryTint = tx.categoryId?.let { categoryColorMap[it] },
                         onClick = { editingTx = tx },
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = 18.dp)
                     )
                 }
             }
         }
 
-        FloatingActionButton(
-            onClick = { showManualDialog = true },
-            containerColor = PrimaryBlue,
-            contentColor = Color.White,
+        // 右下角深墨底青柠「+」记账按钮（与首页保持统一触感）
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(18.dp)
+                .padding(end = 20.dp, bottom = 18.dp)
+                .size(54.dp)
+                .bouncyClickable(pressedScale = 0.88f) { showManualDialog = true }
+                .shadow(
+                    elevation = 14.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    ambientColor = InkDark.copy(alpha = 0.35f),
+                    spotColor = InkDark.copy(alpha = 0.42f)
+                )
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(InkSoft, InkDark)))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.Add, contentDescription = "手动记一笔")
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "手动记一笔",
+                tint = LimeAccent,
+                modifier = Modifier.size(26.dp)
+            )
         }
     }
 
@@ -464,9 +496,123 @@ fun LedgerScreen() {
 }
 
 @Composable
-private fun TransactionRowCard(
+private fun LedgerGradientHeroCard(
+    presetLabel: String,
+    summary: StatsSummaryDto?
+) {
+    val shape = RoundedCornerShape(26.dp)
+    val byMember = summary?.byMember.orEmpty()
+    val totalMemberExp = byMember.sumOf { it.expenseCents }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 18.dp,
+                shape = shape,
+                ambientColor = PrimaryBlue.copy(alpha = 0.30f),
+                spotColor = PrimaryBlue.copy(alpha = 0.38f)
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF4F37C8), Color(0xFF7B57F2), Color(0xFFEB7D7B)),
+                    start = Offset(0f, 0f),
+                    end = Offset(1050f, 680f)
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${presetLabel}净结余",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${summary?.transactionCount ?: 0} 笔流水",
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = formatYuan(summary?.netCents ?: 0L, showPlus = true),
+                color = Color.White,
+                fontSize = 31.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+
+            if (byMember.size >= 2 && totalMemberExp > 0L) {
+                Spacer(modifier = Modifier.height(14.dp))
+                val barColors = listOf(LimeAccent, Color.White, Color(0xFFFFD6A5))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.20f))
+                ) {
+                    byMember.forEachIndexed { idx, m ->
+                        val w = (m.expenseCents.toFloat() / totalMemberExp).coerceAtLeast(0.03f)
+                        Box(
+                            modifier = Modifier
+                                .weight(w)
+                                .fillMaxHeight()
+                                .background(barColors[idx % barColors.size])
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    byMember.forEachIndexed { idx, m ->
+                        val pct = ((m.expenseCents.toFloat() / totalMemberExp) * 100f).toInt()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(barColors[idx % barColors.size])
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "${friendlyMemberName(m.displayName)} ${formatYuan(m.expenseCents)} ($pct%)",
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerTxItemCard(
     tx: TransactionDto,
-    orderIndex: Int,
+    categoryTint: Color?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -474,6 +620,11 @@ private fun TransactionRowCard(
         "手动"
     } else {
         tx.sourceChannels.joinToString("+") { CHANNEL_CN[it] ?: it }
+    }
+    val baseColor = categoryTint ?: when (tx.direction) {
+        "income" -> IncomeGreen
+        "transfer" -> TransferIndigo
+        else -> PrimaryBlue
     }
     val amtColor = when (tx.direction) {
         "income" -> IncomeGreen
@@ -486,46 +637,71 @@ private fun TransactionRowCard(
         else -> "-${formatYuan(tx.amountCents)}"
     }
 
-    MagicBentoCard(
+    SoftSurfaceCard(
         modifier = modifier.fillMaxWidth(),
-        orderIndex = orderIndex,
-        cornerRadius = 14.dp,
+        cornerRadius = 20.dp,
         onClick = onClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(baseColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(categoryEmojiFor(tx.categoryName, tx.direction), fontSize = 20.sp)
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = tx.merchant?.ifBlank { "未命名商户" } ?: "未命名商户",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp
+                    text = tx.merchant?.ifBlank { null } ?: tx.categoryName ?: "未命名商户",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${tx.categoryName?.ifBlank { "未标注" } ?: "未标注"} · ${tx.userDisplayName} · $channelsText",
-                    fontSize = 12.sp,
-                    color = Color(0xFF64748B)
+                    text = listOfNotNull(
+                        tx.categoryName?.ifBlank { "未标注" } ?: "未标注",
+                        friendlyMemberName(tx.userDisplayName),
+                        channelsText
+                    ).joinToString(" · "),
+                    fontSize = 11.5.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (!tx.note.isNullOrBlank()) {
-                    Text(text = tx.note, fontSize = 12.sp, color = Color(0xFF475569))
+                    Text(
+                        text = tx.note,
+                        fontSize = 11.5.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+            Spacer(modifier = Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = amtText,
                     color = amtColor,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.5.sp
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = formatLocalDateTime(tx.occurredAt),
+                    text = formatRelativeTime(tx.occurredAt) ?: formatLocalDateTime(tx.occurredAt),
                     fontSize = 11.sp,
-                    color = Color(0xFF94A3B8)
+                    color = TextMuted
                 )
             }
         }
@@ -533,7 +709,7 @@ private fun TransactionRowCard(
 }
 
 @Composable
-private fun ManualEntryDialog(
+internal fun ManualEntryDialog(
     categories: List<CategoryDto>,
     onDismiss: () -> Unit,
     onSubmit: (ManualTransactionCreate) -> Unit
@@ -551,25 +727,16 @@ private fun ManualEntryDialog(
     val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd") }
     val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
-    val dirItems = remember {
-        listOf(
-            JellyRadioItem("expense", "支出"),
-            JellyRadioItem("income", "收入")
-        )
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("手动补录（现金/兜底）") },
+        title = { Text("手动补录（现金/兜底）", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                JellyRadioGroup(
-                    items = dirItems,
-                    selectedValue = direction,
+                SegmentedPillSwitch(
+                    options = listOf("expense" to "支出", "income" to "收入"),
+                    selected = direction,
                     onSelect = { direction = it },
-                    activeColor = if (direction == "expense") ExpenseRed else IncomeGreen,
-                    height = 34.dp,
-                    scrollable = false
+                    activeColorProvider = { if (it == "expense") ExpenseRed else IncomeGreen }
                 )
                 OutlinedTextField(
                     value = amountStr,
@@ -713,7 +880,7 @@ private fun EditTransactionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("调整流水记录") },
+        title = { Text("调整流水记录", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -723,7 +890,7 @@ private fun EditTransactionDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("选择分类", fontSize = 12.sp, color = Color(0xFF64748B))
+                Text("选择分类", fontSize = 12.sp, color = TextSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(matchingCategories) { cat ->
                         FilterChip(

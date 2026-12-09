@@ -43,12 +43,11 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -228,45 +227,34 @@ fun MusicScreen() {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(SurfaceBg)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 18.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("听歌状态", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = if (loading) "同步中…" else "双人磨砂黑胶卡片 · 每 5 秒自动刷新",
-                        fontSize = 12.sp,
-                        color = Color(0xFF64748B)
-                    )
-                }
-                OutlinedButton(
-                    onClick = { loadAll(showSpinner = true) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("刷新", fontSize = 13.sp)
-                }
-            }
+            ModuleTopBar(
+                title = "双人听歌",
+                subtitle = if (loading) "同步中…" else "磨砂黑胶 · 前台自动同步",
+                leadingIcon = Icons.Rounded.Headphones,
+                leadingTint = PrimaryBlue,
+                trailingIcon = Icons.Rounded.Refresh,
+                trailingSpinning = loading,
+                onTrailingClick = { loadAll(showSpinner = true) }
+            )
         }
 
         if (!statusTip.isNullOrBlank()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFEFF6FF),
-                    border = BorderStroke(1.dp, Color(0xFFBFDBFE))
+                    shape = RoundedCornerShape(14.dp),
+                    color = LilacSoft,
+                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f))
                 ) {
                     Text(
                         text = statusTip!!,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = PrimaryBlue
                     )
                 }
@@ -275,8 +263,9 @@ fun MusicScreen() {
 
         // 1. 对方磨砂黑胶卡片
         item {
+            val partnerLabel = partner?.let { "${friendlyMemberName(it.displayName, it.username)}（对方）" } ?: "对方"
             VinylMusicCard(
-                roleLabel = partner?.displayName?.let { "$it（对方）" } ?: "对方",
+                roleLabel = partnerLabel,
                 presence = partner,
                 isSelfCard = false,
                 animate = isForeground,
@@ -290,8 +279,9 @@ fun MusicScreen() {
 
         // 2. 本人磨砂黑胶卡片
         item {
+            val selfLabel = selfPresence?.let { "${friendlyMemberName(it.displayName, it.username)}（我）" } ?: "我"
             VinylMusicCard(
-                roleLabel = selfPresence?.displayName?.let { "$it（我）" } ?: "我",
+                roleLabel = selfLabel,
                 presence = selfPresence,
                 isSelfCard = true,
                 animate = isForeground,
@@ -318,18 +308,63 @@ fun MusicScreen() {
             )
         }
 
-        // 3. 捕获诊断与隐私开关
+        // 3. 双色粉彩隐私快捷卡（呼应第二张参考图右屏双卡）
         item {
-            Card(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                PastelStatTile(
+                    label = "正在听隐私",
+                    value = if (settings.shareNowPlaying) "已公开" else "已隐藏",
+                    sublabel = "点击切换对方可见性",
+                    icon = if (settings.shareNowPlaying) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    containerColor = if (settings.shareNowPlaying) LilacSoft else Color(0xFFF1EFF7),
+                    iconBgColor = if (settings.shareNowPlaying) PrimaryBlue else TextMuted,
+                    onClick = {
+                        val next = !settings.shareNowPlaying
+                        settings = settings.copy(shareNowPlaying = next)
+                        scope.launch {
+                            runCatching {
+                                settings = app.api.patchMusicSettings(MusicSettingsPatch(shareNowPlaying = next))
+                                showTransientTip(if (next) "已公开我正在听的歌" else "已隐藏我正在听的歌")
+                                loadAll(showSpinner = false)
+                            }.onFailure { statusTip = "保存隐私设置失败：${it.message}" }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                PastelStatTile(
+                    label = "历史记录隐私",
+                    value = if (settings.shareHistory) "已公开" else "已隐藏",
+                    sublabel = "点击切换历史可见性",
+                    icon = Icons.Default.History,
+                    containerColor = if (settings.shareHistory) MintSoft else PeachSoft,
+                    iconBgColor = if (settings.shareHistory) IncomeGreen else ExpenseRed,
+                    onClick = {
+                        val next = !settings.shareHistory
+                        settings = settings.copy(shareHistory = next)
+                        scope.launch {
+                            runCatching {
+                                settings = app.api.patchMusicSettings(MusicSettingsPatch(shareHistory = next))
+                                showTransientTip(if (next) "已公开我的听歌历史" else "已隐藏我的听歌历史")
+                                loadAll(showSpinner = false)
+                            }.onFailure { statusTip = "保存隐私设置失败：${it.message}" }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 4. 捕获诊断与本机开关（柔白大圆角卡片）
+        item {
+            SoftSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("捕获诊断与隐私开关", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("本机捕获与识别", fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp, color = TextPrimary)
 
                     val notifGranted = LedgerNotificationListenerService.isPermissionGranted(context)
                     if (!notifGranted) {
@@ -342,37 +377,7 @@ fun MusicScreen() {
 
                     LocalCaptureSummary(localMusic = localMusic, serverSelf = selfPresence)
 
-                    HorizontalDivider(color = Color(0xFFE2E8F0))
-
-                    ToggleRow(
-                        title = "公开我正在听的歌",
-                        subtitle = "关闭后对方仅看到“已隐藏”，自己仍可见",
-                        checked = settings.shareNowPlaying,
-                        onCheckedChange = { checked ->
-                            settings = settings.copy(shareNowPlaying = checked)
-                            scope.launch {
-                                runCatching {
-                                    settings = app.api.patchMusicSettings(MusicSettingsPatch(shareNowPlaying = checked))
-                                    loadAll(showSpinner = false)
-                                }.onFailure { statusTip = "保存隐私设置失败：${it.message}" }
-                            }
-                        }
-                    )
-
-                    ToggleRow(
-                        title = "公开我的听歌历史",
-                        subtitle = "关闭后对方无法查看你的历史列表",
-                        checked = settings.shareHistory,
-                        onCheckedChange = { checked ->
-                            settings = settings.copy(shareHistory = checked)
-                            scope.launch {
-                                runCatching {
-                                    settings = app.api.patchMusicSettings(MusicSettingsPatch(shareHistory = checked))
-                                    loadAll(showSpinner = false)
-                                }.onFailure { statusTip = "保存隐私设置失败：${it.message}" }
-                            }
-                        }
-                    )
+                    HorizontalDivider(color = Color(0xFFEFEDF6))
 
                     ToggleRow(
                         title = "本机开启听歌自动捕获",
@@ -387,7 +392,7 @@ fun MusicScreen() {
 
                     ToggleRow(
                         title = "识别 B 站听歌",
-                        subtitle = "本地强正/负向过滤 + 服务端灰区缓存/LLM 兜底",
+                        subtitle = "本地过滤 + 15 秒驻留 + 服务端 LLM 兜底",
                         checked = includeBilibili,
                         onCheckedChange = { checked ->
                             includeBilibili = checked
@@ -399,93 +404,113 @@ fun MusicScreen() {
             }
         }
 
-        // 4. 最近听歌历史
+        // 5. 最近听歌历史（呼应第二张参考图右屏 Last Added 列表）
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("最近听歌历史", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = historyFilter == "all",
-                        onClick = { historyFilter = "all" },
-                        label = { Text("全部", fontSize = 12.sp) }
-                    )
-                    FilterChip(
-                        selected = historyFilter == "partner",
-                        onClick = { historyFilter = "partner" },
-                        label = { Text("对方", fontSize = 12.sp) }
-                    )
-                    FilterChip(
-                        selected = historyFilter == "self",
-                        onClick = { historyFilter = "self" },
-                        label = { Text("自己", fontSize = 12.sp) }
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("最近听歌历史", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = TextPrimary)
+                SegmentedPillSwitch(
+                    options = listOf(
+                        "all" to "全部",
+                        "partner" to (partner?.let { friendlyMemberName(it.displayName, it.username) } ?: "对方"),
+                        "self" to (selfPresence?.let { friendlyMemberName(it.displayName, it.username) } ?: "自己")
+                    ),
+                    selected = historyFilter,
+                    onSelect = { historyFilter = it },
+                    activeColorProvider = { PrimaryBlue }
+                )
             }
         }
 
         if (historyHiddenByPrivacy) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
+                SoftSurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
                     Text(
                         "对方已关闭听歌历史公开。",
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         fontSize = 13.sp,
-                        color = Color(0xFF64748B)
+                        color = TextSecondary
                     )
                 }
             }
         } else if (historyItems.isEmpty()) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
+                SoftSurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
                     Text(
                         "暂无听歌历史记录，打开网易云 / 酷狗 / B 站听首歌试试。",
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         fontSize = 13.sp,
-                        color = Color(0xFF64748B)
+                        color = TextSecondary
                     )
                 }
             }
         } else {
             items(historyItems, key = { it.id }) { item ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                val badgeBg = when (item.sourceApp) {
+                    "netease" -> PeachSoft
+                    "kugou", "kugou_lite" -> MintSoft
+                    "bilibili" -> Color(0xFFFDEAF2)
+                    else -> LilacSoft
+                }
+                val badgeTint = when (item.sourceApp) {
+                    "netease" -> ExpenseRed
+                    "kugou", "kugou_lite" -> IncomeGreen
+                    "bilibili" -> Color(0xFFEC4899)
+                    else -> PrimaryBlue
+                }
+                SoftSurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(item.trackTitle, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                        val metaLine = listOfNotNull(
-                            item.artist?.takeIf { it.isNotBlank() },
-                            musicAppDisplayName(item.sourceApp),
-                            item.userDisplayName
-                        ).joinToString(" · ")
-                        Text(metaLine, fontSize = 12.sp, color = Color(0xFF64748B))
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(badgeBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = badgeTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.trackTitle,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val metaLine = listOfNotNull(
+                                item.artist?.takeIf { it.isNotBlank() },
+                                musicAppDisplayName(item.sourceApp),
+                                friendlyMemberName(item.userDisplayName)
+                            ).joinToString(" · ")
+                            Text(
+                                text = metaLine,
+                                fontSize = 11.5.sp,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            formatLocalDateTime(item.startedAt),
+                            text = formatRelativeTime(item.startedAt) ?: formatLocalDateTime(item.startedAt),
                             fontSize = 11.sp,
-                            color = Color(0xFF94A3B8)
+                            color = TextMuted
                         )
                     }
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(18.dp)) }
     }
 }
 
@@ -527,7 +552,7 @@ private fun VinylMusicCard(
         label = "orbAlpha"
     )
 
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(24.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
