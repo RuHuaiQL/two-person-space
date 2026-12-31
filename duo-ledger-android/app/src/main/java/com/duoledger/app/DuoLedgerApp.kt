@@ -1,58 +1,60 @@
 package com.duoledger.app
 
-import android.app.ActivityManager
 import android.app.Application
-import android.content.Context
-import android.os.Build
-import android.os.Process
-import com.duoledger.app.capture.CaptureRulesStore
-import com.duoledger.app.data.DuoLedgerApi
-import com.duoledger.app.data.PendingEventStore
-import com.duoledger.app.data.SessionStore
+import androidx.work.Configuration
+import com.duoledger.app.capture.*
+import com.duoledger.app.data.*
 import com.duoledger.app.sync.EventSyncManager
 import com.duoledger.app.update.AppUpdateManager
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-class DuoLedgerApp : Application() {
-    lateinit var pendingEventStore: PendingEventStore
-        private set
-    lateinit var sessionStore: SessionStore
-        private set
-    lateinit var api: DuoLedgerApi
-        private set
-    lateinit var syncManager: EventSyncManager
-        private set
-    lateinit var captureRulesStore: CaptureRulesStore
-        private set
-    lateinit var updateManager: AppUpdateManager
-        private set
-
-    var isMainProcess: Boolean = true
-        private set
+class DuoLedgerApp : Application(), Configuration.Provider {
+    override val workManagerConfiguration by lazy { Configuration.Builder().build() }
+    val pendingEventStore by lazy { PendingEventStore(this) }
+    val sessionStore by lazy { SessionStore(this, pendingEventStore) }
+    val api by lazy { DuoLedgerApi(sessionStore) }
+    val syncManager by lazy { EventSyncManager(this, pendingEventStore, api, sessionStore) }
+    val captureRulesStore by lazy { CaptureRulesStore(this, sessionStore, pendingEventStore) }
+    val updateManager by lazy { AppUpdateManager(this, sessionStore) }
+    val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val intake = Mutex()
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        isMainProcess = resolveProcessName() == packageName
-
-        pendingEventStore = PendingEventStore(this)
-        sessionStore = SessionStore(this, pendingEventStore)
-        captureRulesStore = CaptureRulesStore(this, sessionStore, pendingEventStore)
+        // Restore once before Android delivers the first cold-start SMS or notification.
         captureRulesStore.applyCachedToFilters()
-        api = DuoLedgerApi(sessionStore)
-        updateManager = AppUpdateManager(this, sessionStore)
-        syncManager = EventSyncManager(this, pendingEventStore, api, sessionStore)
-        if (isMainProcess) {
-            syncManager.schedulePeriodicSync()
+        LedgerNotificationListenerService.repairLegacyComponent(this)
+        if (sessionStore.isLoggedIn()) syncManager.schedulePeriodicSync()
+    }
+
+    suspend fun capture(session: LoginSession, records: () -> List<LocalEventRecord>) = withContext(Dispatchers.IO) {
+        try {
+            val saved = intake.withLock {
+                if (sessionStore.currentSession !== session) return@withLock false
+                val events = records()
+                for (record in events) pendingEventStore.enqueue(session.owner, record)
+                events.isNotEmpty()
+            }
+            if (saved && sessionStore.currentSession === session) {
+                MonitorStateBridge.captured()
+                syncManager.triggerImmediateSync()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            MonitorStateBridge.appendDiagnostic("采集或调度失败 · ${e.javaClass.simpleName}")
         }
     }
 
-    private fun resolveProcessName(): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return getProcessName()
-        }
-        val pid = Process.myPid()
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        return am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName ?: packageName
+    fun logout() {
+        sessionStore.clearSession()
+        syncManager.cancel()
+        MusicSessionMonitor.stop()
+        KeepAliveForegroundService.stop(this)
+        MonitorStateBridge.clearSession()
     }
 
     companion object {

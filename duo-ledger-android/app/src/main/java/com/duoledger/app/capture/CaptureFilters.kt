@@ -2,11 +2,15 @@ package com.duoledger.app.capture
 
 object CaptureFilters {
 
-    @Volatile
-    private var rules: CaptureRulesConfig = CaptureRulesConfig.defaultConfig()
+    private class Snapshot(val rules: CaptureRulesConfig) {
+        val packages = rules.monitoredPackages.toSet()
+        val music = rules.effectiveMusicRules()
+    }
 
-    @Volatile
-    private var monitoredPackageSet: Set<String> = rules.monitoredPackages.toSet()
+    @Volatile private var snapshot = Snapshot(CaptureRulesConfig.defaultConfig())
+    private val otpSignals = CaptureRulesConfig.DEFAULT_OTP_KEYWORDS + listOf("动态口令", "短信口令", "OTP")
+    fun containsOtp(text: String): Boolean = (otpSignals.any { text.contains(it, ignoreCase = true) } ||
+        snapshot.rules.otpKeywords.any { it.isNotBlank() && text.contains(it, ignoreCase = true) })
 
     // 匹配：12元、12.5元、1,200.00元、人民币18.80、¥8、¥8.5、￥12.00 等常见金额格式
     private val AMOUNT_REGEX = Regex(
@@ -14,20 +18,16 @@ object CaptureFilters {
     )
     private val DECIMAL_AMOUNT_REGEX = Regex("""\d+\.\d{2}""")
 
-    fun currentRules(): CaptureRulesConfig = rules
-
-    fun isMonitoredPackage(packageName: String): Boolean = packageName in monitoredPackageSet
-
-    fun updateRules(newRules: CaptureRulesConfig) {
-        rules = newRules
-        monitoredPackageSet = newRules.monitoredPackages.toSet()
-    }
+    fun currentRules() = snapshot.rules
+    fun musicRules() = snapshot.music
+    fun isMonitoredPackage(packageName: String) = packageName in snapshot.packages
+    fun updateRules(newRules: CaptureRulesConfig) { snapshot = Snapshot(newRules) }
 
     fun shouldCaptureNotification(packageName: String, title: String, text: String): Boolean {
-        val cfg = rules
+        val cfg = snapshot.rules
         val combined = "$title $text"
         if (combined.isBlank()) return false
-        if (isPureOtp(combined, cfg)) return false
+        if (containsOtp(combined)) return false
         if (isExcluded(combined, cfg)) return false
 
         // 微信只抓取明确与微信支付/账单相关的通知，绝不抓取普通私聊消息
@@ -44,7 +44,7 @@ object CaptureFilters {
         }
 
         // 银行 App 通知
-        if (packageName in monitoredPackageSet) {
+        if (packageName in cfg.monitoredPackages) {
             return hasPaymentSignal(combined, cfg)
         }
 
@@ -52,9 +52,9 @@ object CaptureFilters {
     }
 
     fun shouldCaptureSms(sender: String, body: String): Boolean {
-        val cfg = rules
+        val cfg = snapshot.rules
         if (body.isBlank()) return false
-        if (isPureOtp(body, cfg)) return false
+        if (containsOtp(body)) return false
         if (isExcluded(body, cfg)) return false
 
         val senderMatches = cfg.bankSmsSenders.any { sender.contains(it) }
@@ -68,12 +68,6 @@ object CaptureFilters {
         val hasKeyword = cfg.paymentKeywords.any { text.contains(it) }
         val hasAmount = AMOUNT_REGEX.containsMatchIn(text) || DECIMAL_AMOUNT_REGEX.containsMatchIn(text)
         return hasKeyword && hasAmount
-    }
-
-    private fun isPureOtp(text: String, cfg: CaptureRulesConfig): Boolean {
-        val hasOtp = cfg.otpKeywords.any { text.contains(it) }
-        val hasPayment = cfg.paymentKeywords.any { text.contains(it) }
-        return hasOtp && !hasPayment
     }
 
     private fun isExcluded(text: String, cfg: CaptureRulesConfig): Boolean {

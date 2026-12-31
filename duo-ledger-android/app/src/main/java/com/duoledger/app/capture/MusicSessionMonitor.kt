@@ -3,6 +3,9 @@ package com.duoledger.app.capture
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -15,24 +18,16 @@ import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import com.duoledger.app.DuoLedgerApp
+import com.duoledger.app.data.ApiException
 import com.duoledger.app.data.MusicNowPlayingUpsert
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import com.duoledger.app.data.LoginSession
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import java.io.IOException
 import java.time.OffsetDateTime
 import kotlin.math.abs
 
-/**
- * 双轨听歌捕获器（运行于 :monitor 进程，无需额外权限）：
- * - 轨道 1：系统 MediaSessionManager（网易云 / 酷狗 / 酷狗概念版 / Bilibili）
- * - 轨道 2：NotificationListenerService 媒体通知栏兜底（读取 EXTRA_MEDIA_SESSION Token 或 MediaStyle 通知标题/歌手，
- *   专门解决荣耀 MagicOS 下 B 站有播控条但 getActiveSessions 拿不到或元数据缺失的问题）
- * - 严格英文词边界匹配（避免 mvp 误中 MV），去掉纯书名号直通误判
- */
+/** Timer jobs only signal the collector. Controller state and results stay on the main thread. */
 object MusicSessionMonitor {
 
     private enum class BiliLocalDecision { TRUSTED, GRAY_ZONE, REJECT_LOCAL }
@@ -60,21 +55,31 @@ object MusicSessionMonitor {
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var collector: Job? = null
+    private var requests: Channel<Boolean>? = null
+    private var login: LoginSession? = null
 
     private val superPositiveBiliKeywords = listOf("百万豪装录音棚", "电台")
 
     @Volatile
     private var started = false
 
-    private var appContext: Context? = null
     private var mediaSessionManager: MediaSessionManager? = null
     private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
+    private var audioManager: AudioManager? = null
+    private var audioCallback: AudioManager.AudioPlaybackCallback? = null
     private val registeredControllers = LinkedHashMap<MediaController, MediaController.Callback>()
 
     private var debounceJob: Job? = null
+    private var settleJob: Job? = null
     private var dwellJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var retryJob: Job? = null
+    private var retryCount = 0
+    private var nextSendMs = 0L
+    private var observedKey: TrackKey? = null
+    private data class TrackKey(val pkg: String, val title: String, val artist: String?, val status: String)
 
     @Volatile
     private var lastSent: LastSentRecord? = null
@@ -85,80 +90,123 @@ object MusicSessionMonitor {
     @Volatile
     private var pendingBiliFirstSeenMs: Long = 0L
 
-    fun start(context: Context) {
+    fun refresh(context: Context, force: Boolean = false) {
         val ctx = context.applicationContext
-        appContext = ctx
-        if (!LedgerNotificationListenerService.isPermissionGranted(ctx)) return
-
-        mainHandler.post {
-            if (started) {
-                refreshControllersLocked(ctx)
-                scheduleEvaluate(ctx, force = false)
-                return@post
+        scope.launch {
+            val store = DuoLedgerApp.instance.sessionStore
+            val session = store.currentSession
+            if (session == null || !store.musicCaptureEnabled ||
+                !MonitorStateBridge.snapshots.value.listenerConnected ||
+                !LedgerNotificationListenerService.isPermissionGranted(ctx)) {
+                val reportIdle = session != null && login === session && !store.musicCaptureEnabled && lastSent != null
+                stop()
+                if (reportIdle) {
+                    runCatching { DuoLedgerApp.instance.api.putMusicNowPlaying(idlePayload(), session) }
+                        .onFailure { if (it is CancellationException) throw it }
+                }
+                return@launch
             }
-            runCatching {
+            if (login !== session) stop()
+            if (!started) {
+                login = session
+                val queue = Channel<Boolean>(Channel.CONFLATED)
+                requests = queue
+                started = true
+                collector = scope.launch {
+                    for (urgent in queue) {
+                        try {
+                            evaluateAndReport(ctx, session, urgent)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            MonitorStateBridge.appendDiagnostic("媒体评估失败 · ${e.javaClass.simpleName}")
+                        }
+                    }
+                }
+            }
+            if (sessionsListener == null) runCatching {
                 val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-                    ?: return@post
+                    ?: return@runCatching
                 val cn = ComponentName(ctx, LedgerNotificationListenerService::class.java)
                 val listener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-                    attachControllersLocked(ctx, controllers.orEmpty())
-                    scheduleEvaluate(ctx, force = false)
+                    if (!started || login !== session) return@OnActiveSessionsChangedListener
+                    attachControllersLocked(controllers.orEmpty())
+                    scheduleEvaluate()
                 }
                 msm.addOnActiveSessionsChangedListener(listener, cn, mainHandler)
                 mediaSessionManager = msm
                 sessionsListener = listener
-                started = true
-                refreshControllersLocked(ctx)
-                scheduleEvaluate(ctx, force = false)
-            }.onFailure { err ->
-                MonitorStateBridge.appendDiagnostic(ctx, "⚠ 听歌会话监听注册失败：${err.javaClass.simpleName}")
+            }.onFailure { MonitorStateBridge.appendDiagnostic("媒体会话注册失败，使用通知监听") }
+            if (audioCallback == null) listenForPlayback(ctx, session)
+            refreshControllersLocked(ctx)
+            scheduleEvaluate(force)
+        }
+    }
+
+    // Playback activity is only a hint to re-read permitted sessions/notifications. Never
+    // infer a title or source from the audio configuration, or send configuration data.
+    private fun listenForPlayback(ctx: Context, session: LoginSession) {
+        val manager = ctx.getSystemService(AudioManager::class.java) ?: return
+        val callback = object : AudioManager.AudioPlaybackCallback() {
+            override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+                if (!started || login !== session || audioCallback !== this) return
+                val media = configs.any { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }
+                if (!media && pendingBiliKey == null && lastSent?.status != "playing") return
+                scheduleEvaluate()
+                // Some players publish their session/metadata after audio starts.
+                if (media && settleJob?.isActive != true) {
+                    settleJob = scope.launch {
+                        delay(4_000L)
+                        refreshControllersLocked(ctx)
+                        requests?.trySend(false)
+                    }
+                }
             }
+        }
+        try {
+            manager.registerAudioPlaybackCallback(callback, mainHandler)
+            audioManager = manager
+            audioCallback = callback
+        } catch (e: RuntimeException) {
+            MonitorStateBridge.appendDiagnostic("播放变化通知不可用 · ${e.javaClass.simpleName}")
         }
     }
 
     fun stop() {
-        mainHandler.post {
-            started = false
-            debounceJob?.cancel()
-            dwellJob?.cancel()
-            heartbeatJob?.cancel()
-            pendingBiliKey = null
-            pendingBiliFirstSeenMs = 0L
-            clearControllersLocked()
-            val msm = mediaSessionManager
-            val listener = sessionsListener
-            if (msm != null && listener != null) {
-                runCatching { msm.removeOnActiveSessionsChangedListener(listener) }
-            }
-            sessionsListener = null
-            mediaSessionManager = null
+        val wasStarted = started
+        started = false
+        login = null
+        requests?.close()
+        requests = null
+        collector?.cancel()
+        collector = null
+        debounceJob?.cancel()
+        settleJob?.cancel()
+        resetRetry()
+        observedKey = null
+        clearPendingBili()
+        stopHeartbeat()
+        lastSent = null
+        clearControllersLocked()
+        sessionsListener?.let { listener ->
+            runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(listener) }
         }
+        sessionsListener = null
+        mediaSessionManager = null
+        audioCallback?.let { cb -> runCatching { audioManager?.unregisterAudioPlaybackCallback(cb) } }
+        audioCallback = null
+        audioManager = null
+        MonitorStateBridge.updateLocalMusic("idle", null, null, null, "监听已停止",
+            fromBackground = wasStarted && !MonitorStateBridge.activityVisible)
     }
 
-    fun forceSyncNow(context: Context) {
-        val ctx = context.applicationContext
-        appContext = ctx
-        mainHandler.post {
-            if (started) {
-                refreshControllersLocked(ctx)
-            }
-            scheduleEvaluate(ctx, force = true)
-        }
-    }
-
-    /**
-     * 当通知栏出现/更新/移除媒体播控通知（如荣耀 MagicOS 上的 B 站播控条）时触发重评估。
-     */
-    fun onMediaNotificationChanged(context: Context, sbn: StatusBarNotification?) {
-        sbn ?: return
-        val pkg = sbn.packageName ?: return
-        val rules = DuoLedgerApp.instance.captureRulesStore.loadCachedOrDefault().effectiveMusicRules()
-        val isWatched = resolveSourceApp(pkg, rules, includeBilibili = true) != null
-        val extras = sbn.notification?.extras ?: Bundle.EMPTY
-        val isMediaStyle = hasMediaStyle(sbn.notification, extras)
-        if (isWatched && isMediaStyle) {
-            scheduleEvaluate(context.applicationContext, force = false)
-        }
+    fun onMediaNotificationChanged(sbn: StatusBarNotification) {
+        val app = DuoLedgerApp.instance
+        val store = app.sessionStore
+        if (!store.musicCaptureEnabled || !store.isLoggedIn()) return
+        if (resolveSourceApp(sbn.packageName, CaptureFilters.musicRules(), store.musicIncludeBilibili) == null) return
+        if (!hasMediaStyle(sbn.notification, sbn.notification.extras ?: Bundle.EMPTY)) return
+        if (started) scheduleEvaluate() else if (MonitorStateBridge.snapshots.value.listenerConnected) refresh(app)
     }
 
     private fun refreshControllersLocked(ctx: Context) {
@@ -167,27 +215,27 @@ object MusicSessionMonitor {
             ?: return
         val cn = ComponentName(ctx, LedgerNotificationListenerService::class.java)
         val controllers = runCatching { msm.getActiveSessions(cn) }.getOrNull().orEmpty()
-        attachControllersLocked(ctx, controllers)
+        attachControllersLocked(controllers)
     }
 
-    private fun attachControllersLocked(ctx: Context, controllers: List<MediaController>) {
+    private fun attachControllersLocked(controllers: List<MediaController>) {
         clearControllersLocked()
-        val rules = DuoLedgerApp.instance.captureRulesStore.loadCachedOrDefault().effectiveMusicRules()
+        val rules = CaptureFilters.musicRules()
 
         for (controller in controllers) {
             val pkg = controller.packageName ?: continue
-            if (resolveSourceApp(pkg, rules, includeBilibili = true) == null) continue
+            if (resolveSourceApp(pkg, rules, includeBilibili = DuoLedgerApp.instance.sessionStore.musicIncludeBilibili) == null) continue
             val cb = object : MediaController.Callback() {
                 override fun onMetadataChanged(metadata: MediaMetadata?) {
-                    scheduleEvaluate(ctx, force = false)
+                    scheduleEvaluate()
                 }
 
                 override fun onPlaybackStateChanged(state: PlaybackState?) {
-                    scheduleEvaluate(ctx, force = false)
+                    scheduleEvaluate()
                 }
 
                 override fun onSessionDestroyed() {
-                    scheduleEvaluate(ctx, force = false)
+                    scheduleEvaluate()
                 }
             }
             runCatching {
@@ -204,62 +252,91 @@ object MusicSessionMonitor {
         registeredControllers.clear()
     }
 
-    private fun scheduleEvaluate(ctx: Context, force: Boolean) {
+    private fun scheduleEvaluate(force: Boolean = false) {
+        if (!started) return
+        // Keep the first deadline even if a player updates progress faster than 900 ms.
+        if (!force && debounceJob?.isActive == true) return
         debounceJob?.cancel()
         debounceJob = scope.launch {
-            if (!force) {
-                delay(900L)
-            }
-            evaluateAndReport(ctx, force = force)
+            if (!force) delay(900L)
+            requests?.trySend(force)
         }
     }
 
-    private suspend fun evaluateAndReport(ctx: Context, force: Boolean) {
-        val app = DuoLedgerApp.instance
-        if (!app.sessionStore.isLoggedIn()) return
+    private fun resetRetry() {
+        retryJob?.cancel()
+        retryJob = null
+        retryCount = 0
+        nextSendMs = 0L
+    }
 
-        if (!app.sessionStore.musicCaptureEnabled) {
-            stopHeartbeat()
-            val prev = lastSent
-            if (prev != null && prev.status != "idle") {
-                sendIdle(ctx, force = true, decisionLabel = "本地采集已关闭", debugSummary = null)
-            } else {
-                MonitorStateBridge.updateLocalMusic(ctx, "idle", null, null, null, "本地采集已关闭")
-            }
+    private fun retryAfterFailure(error: Throwable) {
+        if (error is CancellationException) throw error
+        val transient = when (error) {
+            is ApiException -> error.code in 500..599 || error.code == 429 || error.code == 408
+            else -> error is IOException
+        }
+        val wait = if (transient) RETRY_MS.getOrNull(retryCount) else null
+        nextSendMs = SystemClock.elapsedRealtime() + (wait ?: 180_000L)
+        if (wait == null) return
+        retryCount++
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            delay(wait)
+            // Re-evaluate current playback rather than replaying an old payload.
+            requests?.trySend(false)
+        }
+    }
+
+    private suspend fun evaluateAndReport(ctx: Context, session: LoginSession, force: Boolean) {
+        val app = DuoLedgerApp.instance
+        if (session !== app.sessionStore.currentSession || !app.sessionStore.musicCaptureEnabled) return
+        if (!LedgerNotificationListenerService.isPermissionGranted(ctx)) {
+            stop()
             return
         }
-
-        if (!LedgerNotificationListenerService.isPermissionGranted(ctx)) return
-
-        val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-        val cn = ComponentName(ctx, LedgerNotificationListenerService::class.java)
-        val controllers = runCatching { msm?.getActiveSessions(cn) }.getOrNull().orEmpty()
-        val activeNotifs = LedgerNotificationListenerService.activeNotificationsSnapshot()
-
-        val rules = app.captureRulesStore.loadCachedOrDefault().effectiveMusicRules()
+        val rules = CaptureFilters.musicRules()
         val includeBilibili = app.sessionStore.musicIncludeBilibili
-
-        val debugSummary = buildDebugSummary(controllers, activeNotifs)
-        val selected = selectBestTrack(ctx, controllers, activeNotifs, rules, includeBilibili)
+        val (selected, debugSummary) = withContext(Dispatchers.IO) {
+            val manager = ctx.getSystemService(MediaSessionManager::class.java)
+            val cn = ComponentName(ctx, LedgerNotificationListenerService::class.java)
+            val controllers = runCatching { manager.getActiveSessions(cn) }.getOrNull().orEmpty()
+            val notifs = LedgerNotificationListenerService.activeNotificationsSnapshot()
+            selectBestTrack(ctx, controllers, notifs, rules, includeBilibili) to buildDebugSummary(controllers, notifs)
+        }
+        if (session !== app.sessionStore.currentSession || !app.sessionStore.musicCaptureEnabled) return
+        if (selected?.sourceApp == "bilibili" && !app.sessionStore.musicIncludeBilibili) return
+        val key = selected?.let { TrackKey(it.sourcePackage, it.title, it.artist, it.status) }
+        if (key != observedKey) {
+            resetRetry()
+            observedKey = key
+            clearPendingBili()
+        }
+        if (!force && SystemClock.elapsedRealtime() < nextSendMs) return
         if (selected == null) {
             clearPendingBili()
             stopHeartbeat()
             val prev = lastSent
             if (prev != null && prev.status != "idle") {
-                sendIdle(ctx, force = force, decisionLabel = "已停播", debugSummary = debugSummary)
-            } else if (force) {
+                try {
+                    sendIdle(session, force = force, decisionLabel = "已停播", debugSummary = debugSummary)
+                    resetRetry()
+                } catch (e: IOException) {
+                    retryAfterFailure(e)
+                    MonitorStateBridge.appendDiagnostic("停播上报失败 · ${e.javaClass.simpleName}")
+                }
+            } else {
                 MonitorStateBridge.updateLocalMusic(
-                    ctx, "idle", null, null, null, "未检测到音乐播放", activeSessionsDebug = debugSummary
+                    "idle", null, null, null, "未检测到音乐播放", activeSessionsDebug = debugSummary
                 )
             }
             return
         }
 
-        // B 站专属 15 秒连续播放门槛：过滤首页/信息流随手划过的普通视频，不影响网易云/酷狗秒同步（手动“立即检测”直接跳过等待）
         val dwellSec = rules.bilibiliDwellSec.coerceIn(0, 60)
-        if (selected.sourceApp == "bilibili" && selected.status == "playing" && !force && dwellSec > 0) {
+        if (selected.sourceApp == "bilibili" && selected.status == "playing" && dwellSec > 0) {
             val biliKey = "${selected.sourcePackage}|${selected.title}|${selected.artist.orEmpty()}"
-            val nowCheck = System.currentTimeMillis()
+            val nowCheck = SystemClock.elapsedRealtime()
             val alreadyReportedSame = lastSent?.let {
                 it.status == "playing" && it.sourcePackage == selected.sourcePackage &&
                     it.title == selected.title && it.artist == selected.artist
@@ -268,9 +345,8 @@ object MusicSessionMonitor {
                 if (pendingBiliKey != biliKey) {
                     pendingBiliKey = biliKey
                     pendingBiliFirstSeenMs = nowCheck
-                    scheduleBiliDwellCheck(ctx, dwellSec * 1000L + 300L)
+                    scheduleBiliDwellCheck(dwellSec * 1000L + 300L)
                     MonitorStateBridge.updateLocalMusic(
-                        context = ctx,
                         status = "idle",
                         trackTitle = selected.title,
                         artist = selected.artist,
@@ -283,16 +359,13 @@ object MusicSessionMonitor {
                 val elapsed = nowCheck - pendingBiliFirstSeenMs
                 val remaining = dwellSec * 1000L - elapsed
                 if (remaining > 0L) {
-                    scheduleBiliDwellCheck(ctx, remaining + 300L)
+                    if (dwellJob?.isActive != true) scheduleBiliDwellCheck(remaining + 300L)
                     return
                 }
             }
-        } else {
-            clearPendingBili()
         }
-
         // 去重与节流：同一首曲目状态未变、未大幅拖进度且距离上次上报不足 3 分钟时跳过重复请求
-        val nowMs = System.currentTimeMillis()
+        val nowMs = SystemClock.elapsedRealtime()
         val prev = lastSent
         if (!force && prev != null &&
             prev.status == selected.status &&
@@ -329,9 +402,12 @@ object MusicSessionMonitor {
             capturedAt = OffsetDateTime.now().toString()
         )
 
-        runCatching { app.api.putMusicNowPlaying(payload) }
+        val fromBackground = !MonitorStateBridge.activityVisible
+        runCatching { app.api.putMusicNowPlaying(payload, session) }
             .onSuccess { res ->
+                resetRetry()
                 if (res.accepted) {
+                    clearPendingBili()
                     lastSent = LastSentRecord(
                         status = selected.status,
                         title = selected.title,
@@ -341,61 +417,65 @@ object MusicSessionMonitor {
                         sentAtMs = nowMs
                     )
                     if (selected.status == "playing") {
-                        ensureHeartbeat(ctx)
+                        ensureHeartbeat()
                     } else {
                         stopHeartbeat()
                     }
                 } else {
+                    // Progress updates for the same rejected video must not flood the API.
+                    nextSendMs = SystemClock.elapsedRealtime() + 180_000L
                     stopHeartbeat()
                 }
                 MonitorStateBridge.updateLocalMusic(
-                    context = ctx,
                     status = if (res.accepted) selected.status else "idle",
                     trackTitle = selected.title,
                     artist = selected.artist,
                     sourceApp = selected.sourceApp,
                     decision = decisionLabel(res.filterDecision, res.accepted),
-                    activeSessionsDebug = debugSummary
+                    activeSessionsDebug = debugSummary,
+                    fromBackground = fromBackground,
+                    acceptedPlay = res.accepted && selected.status == "playing"
                 )
             }
             .onFailure { err ->
+                retryAfterFailure(err)
                 MonitorStateBridge.updateLocalMusic(
-                    context = ctx,
                     status = selected.status,
                     trackTitle = selected.title,
                     artist = selected.artist,
                     sourceApp = selected.sourceApp,
-                    decision = "上报失败：${err.message?.take(28) ?: err.javaClass.simpleName}",
-                    activeSessionsDebug = debugSummary
+                    decision = "上报失败 · ${err.javaClass.simpleName}" + if (retryJob?.isActive == true) "，等待重试" else "",
+                    activeSessionsDebug = debugSummary,
+                    fromBackground = fromBackground
                 )
             }
     }
 
-    private suspend fun sendIdle(ctx: Context, force: Boolean, decisionLabel: String, debugSummary: String?) {
-        val nowMs = System.currentTimeMillis()
+    private fun idlePayload() = MusicNowPlayingUpsert(
+        status = "idle",
+        trackTitle = null,
+        deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
+        filterHint = "trusted",
+        capturedAt = OffsetDateTime.now().toString()
+    )
+
+    private suspend fun sendIdle(session: LoginSession, force: Boolean, decisionLabel: String, debugSummary: String?) {
         if (!force && lastSent?.status == "idle") return
-        val payload = MusicNowPlayingUpsert(
-            status = "idle",
-            trackTitle = null,
-            deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
-            filterHint = "trusted",
-            capturedAt = OffsetDateTime.now().toString()
-        )
-        runCatching { DuoLedgerApp.instance.api.putMusicNowPlaying(payload) }
-            .onSuccess {
-                lastSent = LastSentRecord("idle", null, null, null, null, nowMs)
-                MonitorStateBridge.updateLocalMusic(
-                    ctx, "idle", null, null, null, decisionLabel, activeSessionsDebug = debugSummary
-                )
-            }
+        val fromBackground = !MonitorStateBridge.activityVisible
+        DuoLedgerApp.instance.api.putMusicNowPlaying(idlePayload(), session)
+        lastSent = LastSentRecord("idle", null, null, null, null, SystemClock.elapsedRealtime())
+        MonitorStateBridge.updateLocalMusic("idle", null, null, null, decisionLabel, debugSummary,
+            fromBackground = fromBackground)
     }
 
-    private fun ensureHeartbeat(ctx: Context) {
+    private val RETRY_MS = longArrayOf(5_000L, 15_000L, 45_000L)
+
+    private fun ensureHeartbeat() {
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(180_000L)
-                evaluateAndReport(ctx, force = false)
+                requests?.trySend(false)
             }
         }
     }
@@ -405,11 +485,12 @@ object MusicSessionMonitor {
         heartbeatJob = null
     }
 
-    private fun scheduleBiliDwellCheck(ctx: Context, delayMs: Long) {
+    private fun scheduleBiliDwellCheck(delayMs: Long) {
         dwellJob?.cancel()
         dwellJob = scope.launch {
             delay(delayMs.coerceAtLeast(500L))
-            evaluateAndReport(ctx, force = false)
+            dwellJob = null
+            requests?.trySend(false)
         }
     }
 

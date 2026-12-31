@@ -34,8 +34,8 @@ android {
         applicationId = "com.duoledger.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "1.5.1"
+        versionCode = 21
+        versionName = "1.6.2"
         buildConfigField("String", "DEFAULT_BASE_URL", "\"$defaultBaseUrl\"")
     }
 
@@ -78,6 +78,18 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Long system temp paths on Windows exceed sqlite4java's path limit.
+            it.systemProperty("java.io.tmpdir", it.temporaryDir)
+            // Keep Robolectric's download lock and test SDK out of the developer's home directory.
+            it.systemProperty("user.home", it.temporaryDir)
+            it.systemProperty("maven.repo.local", rootProject.layout.buildDirectory.dir("robolectric-m2").get().asFile)
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
+
     lint {
         checkReleaseBuilds = false
     }
@@ -106,4 +118,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("androidx.work:work-testing:2.9.1")
 }

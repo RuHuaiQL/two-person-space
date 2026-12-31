@@ -1,9 +1,5 @@
 package com.duoledger.app.ui
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -37,13 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,7 +67,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -80,7 +77,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.duoledger.app.DuoLedgerApp
@@ -138,7 +134,8 @@ fun HomeScreen(
     var recentTx by remember { mutableStateOf<List<TransactionDto>>(emptyList()) }
     var categories by remember { mutableStateOf<List<CategoryDto>>(emptyList()) }
     var presence by remember { mutableStateOf<List<MusicMemberPresenceDto>>(emptyList()) }
-    var listenerOnline by remember { mutableStateOf(MonitorStateBridge.snapshot(context).listenerConnected) }
+    val monitor by MonitorStateBridge.snapshots.collectAsState()
+    val listenerOnline = monitor.listenerConnected
     var notifGranted by remember { mutableStateOf(LedgerNotificationListenerService.isPermissionGranted(context)) }
     var loading by remember { mutableStateOf(true) }
     var loadedOnce by remember { mutableStateOf(false) }
@@ -151,7 +148,6 @@ fun HomeScreen(
 
     fun refreshMonitorState() {
         notifGranted = LedgerNotificationListenerService.isPermissionGranted(context)
-        listenerOnline = MonitorStateBridge.snapshot(context).listenerConnected
     }
 
     fun reload() {
@@ -209,20 +205,6 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                refreshMonitorState()
-            }
-        }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(MonitorStateBridge.ACTION_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
 
     // 「正在听」仅前台每 8 秒轻量拉一次
     LaunchedEffect(isForeground) {
@@ -741,7 +723,7 @@ private fun MonthSparkCard(
                         .background(LilacSoft),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.ShowChart, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(19.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(19.dp))
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Text("${LocalDate.now().monthValue}月", fontSize = 11.5.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
@@ -905,7 +887,7 @@ private fun SectionHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(actionText, fontSize = 12.5.sp, color = TextSecondary, fontWeight = FontWeight.Medium)
-            Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
         }
     }
 }

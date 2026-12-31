@@ -1,10 +1,7 @@
 package com.duoledger.app
 
 import android.app.ActivityManager
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -27,9 +24,10 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,8 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.duoledger.app.capture.KeepAliveForegroundService
@@ -71,6 +68,16 @@ class MainActivity : ComponentActivity() {
                 DuoLedgerRoot()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        MonitorStateBridge.activityVisible = true
+    }
+
+    override fun onStop() {
+        MonitorStateBridge.activityVisible = false
+        super.onStop()
     }
 
     override fun onResume() {
@@ -104,11 +111,20 @@ private fun DuoLedgerRoot() {
     var loggedIn by remember { mutableStateOf(app.sessionStore.isLoggedIn()) }
     var selectedTab by rememberSaveable { mutableIntStateOf(TAB_HOME) }
     var pendingUpdate by remember { mutableStateOf<ReleaseManifest?>(null) }
-    var captureAlert by remember { mutableStateOf(false) }
+    val monitor by MonitorStateBridge.snapshots.collectAsState()
+    var permission by remember { mutableStateOf(LedgerNotificationListenerService.isPermissionGranted(context)) }
+    val captureAlert = !permission || !monitor.listenerConnected
 
-    fun refreshCaptureAlert() {
-        captureAlert = !LedgerNotificationListenerService.isPermissionGranted(context) ||
-            !MonitorStateBridge.snapshot(context).listenerConnected
+    fun onVisible() {
+        permission = LedgerNotificationListenerService.isPermissionGranted(context)
+        if (!app.sessionStore.isLoggedIn()) return
+        if (permission) {
+            LedgerNotificationListenerService.requestRecovery(context)
+            KeepAliveForegroundService.start(context)
+        } else {
+            KeepAliveForegroundService.stop(context)
+        }
+        com.duoledger.app.capture.MusicSessionMonitor.refresh(context)
     }
 
     LaunchedEffect(Unit) {
@@ -122,31 +138,16 @@ private fun DuoLedgerRoot() {
 
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
-            if (app.sessionStore.keepAliveEnabled) {
-                KeepAliveForegroundService.start(context)
-            } else {
-                LedgerNotificationListenerService.ensureRebound(context)
-            }
-            app.syncManager.triggerImmediateSync()
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) onVisible()
+            app.syncManager.schedulePeriodicSync()
+            runCatching { app.syncManager.triggerImmediateSync() }
+                .onFailure { MonitorStateBridge.appendDiagnostic("即时同步调度失败") }
         }
     }
 
-    // 监听 :monitor 状态广播，为「自动记账」导航项挂掉线红点
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) = refreshCaptureAlert()
-        }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(MonitorStateBridge.ACTION_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshCaptureAlert()
+            if (event == Lifecycle.Event.ON_RESUME) onVisible()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -193,7 +194,7 @@ private fun MainShell(
     val tabs = remember {
         listOf(
             NavTab("首页", Icons.Rounded.Home),
-            NavTab("账本", Icons.Rounded.ReceiptLong),
+            NavTab("账本", Icons.AutoMirrored.Rounded.ReceiptLong),
             NavTab("听歌", Icons.Rounded.MusicNote),
             NavTab("自动记账", Icons.Rounded.NotificationsActive),
             NavTab("我的", Icons.Rounded.Person)

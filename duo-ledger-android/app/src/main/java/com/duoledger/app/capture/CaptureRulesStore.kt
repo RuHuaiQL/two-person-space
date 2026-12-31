@@ -143,8 +143,7 @@ class CaptureRulesStore(
                 }
                 kvStore.putKv(KEY_RULES_JSON, text)
                 CaptureFilters.updateRules(parsed)
-                // 通知独立 :monitor 进程立即重载最新规则
-                KeepAliveForegroundService.notifyReloadRules(context)
+                MusicSessionMonitor.refresh(context)
                 parsed
             }
         }

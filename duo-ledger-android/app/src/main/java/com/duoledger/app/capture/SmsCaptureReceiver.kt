@@ -9,12 +9,26 @@ import com.duoledger.app.data.LocalEventRecord
 import com.duoledger.app.data.PendingEventStore
 import java.time.OffsetDateTime
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 class SmsCaptureReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val app = DuoLedgerApp.instance
+        val login = app.sessionStore.currentSession ?: return
+        val pending = goAsync()
+        app.ioScope.launch {
+            try {
+                app.capture(login) { parse(intent) }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private fun parse(intent: Intent): List<LocalEventRecord> {
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-        if (messages.isNullOrEmpty()) return
+        if (messages.isNullOrEmpty()) return emptyList()
 
         // 长短信按发件人拼接完整正文
         val grouped = linkedMapOf<String, StringBuilder>()
@@ -23,9 +37,7 @@ class SmsCaptureReceiver : BroadcastReceiver() {
             val body = msg.messageBody.orEmpty()
             grouped.getOrPut(sender) { StringBuilder() }.append(body)
         }
-
-        val app = DuoLedgerApp.instance
-        var enqueued = false
+        val records = mutableListOf<LocalEventRecord>()
         for ((sender, bodyBuilder) in grouped) {
             val body = bodyBuilder.toString().trim()
             if (!CaptureFilters.shouldCaptureSms(sender, body)) continue
@@ -39,12 +51,8 @@ class SmsCaptureReceiver : BroadcastReceiver() {
                 capturedAt = OffsetDateTime.now().toString(),
                 syncStatus = PendingEventStore.STATUS_PENDING
             )
-            app.pendingEventStore.enqueue(record)
-            enqueued = true
+            records.add(record)
         }
-
-        if (enqueued) {
-            app.syncManager.triggerImmediateSync()
-        }
+        return records
     }
 }

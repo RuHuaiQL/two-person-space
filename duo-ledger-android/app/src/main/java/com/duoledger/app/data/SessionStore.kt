@@ -4,11 +4,9 @@ import android.content.Context
 import com.duoledger.app.BuildConfig
 import com.google.gson.Gson
 
-/**
- * 跨进程安全的会话与配置存储（底层采用 SQLite WAL app_kv 表），
- * 保证主 UI 进程与独立 :monitor 监听进程实时共享登录 Token、服务器地址及保活开关。
- * 首次升级时自动从旧版 SharedPreferences 无损迁移，覆盖安装无需重新登录。
- */
+// Identity is stable across a refresh, never across a logout/login, even for the same user.
+class LoginSession(val owner: EventOwner)
+
 class SessionStore(
     context: Context,
     private val kvStore: PendingEventStore
@@ -33,59 +31,55 @@ class SessionStore(
         kvStore.putKvBatch(batch)
     }
 
-    var baseUrl: String
-        get() = kvStore.getKv(KEY_BASE_URL)?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL
+    var baseUrl = kvStore.getKv(KEY_BASE_URL)?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL
         set(value) {
-            kvStore.putKv(KEY_BASE_URL, value.trim().trimEnd('/'))
+            val url = value.trim().trimEnd('/')
+            kvStore.putKv(KEY_BASE_URL, url)
+            field = url
         }
 
-    var accessToken: String?
-        get() = kvStore.getKv(KEY_ACCESS_TOKEN)
-        set(value) {
-            kvStore.putKv(KEY_ACCESS_TOKEN, value)
-        }
+    private data class Credentials(val session: LoginSession, val user: UserProfile, val access: String, val refresh: String?)
 
-    var refreshToken: String?
-        get() = kvStore.getKv(KEY_REFRESH_TOKEN)
-        set(value) {
-            kvStore.putKv(KEY_REFRESH_TOKEN, value)
-        }
+    @Volatile private var credentials: Credentials? = run {
+        val user = kvStore.getKv(KEY_USER)?.let { runCatching { gson.fromJson(it, UserProfile::class.java) }.getOrNull() }
+        val token = kvStore.getKv(KEY_ACCESS_TOKEN)
+        if (user == null || token.isNullOrBlank() || user.id.isNullOrBlank() || user.spaceId.isNullOrBlank()) null
+        else Credentials(LoginSession(EventOwner(user.id, user.spaceId)), user, token, kvStore.getKv(KEY_REFRESH_TOKEN))
+    }
+    val currentUser get() = credentials?.user
+    val currentSession get() = credentials?.session
+    fun tokenFor(session: LoginSession) = credentials?.takeIf { it.session === session }?.access
+    fun refreshFor(session: LoginSession) = credentials?.takeIf { it.session === session }?.refresh
+    fun isLoggedIn() = credentials != null
 
-    var currentUser: UserProfile?
-        get() = kvStore.getKv(KEY_USER)?.let {
-            runCatching { gson.fromJson(it, UserProfile::class.java) }.getOrNull()
-        }
-        set(value) {
-            kvStore.putKv(KEY_USER, value?.let { gson.toJson(it) })
-        }
-
-    var keepAliveEnabled: Boolean
-        get() = kvStore.getKv(KEY_KEEP_ALIVE)?.let { it != "0" } ?: true
+    @Volatile var keepAliveEnabled = kvStore.getKv(KEY_KEEP_ALIVE) == "1"
         set(value) {
             kvStore.putKv(KEY_KEEP_ALIVE, if (value) "1" else "0")
+            field = value
         }
 
-    var hideFromRecents: Boolean
-        get() = kvStore.getKv(KEY_HIDE_RECENTS) == "1"
+    @Volatile var hideFromRecents = kvStore.getKv(KEY_HIDE_RECENTS) == "1"
         set(value) {
             kvStore.putKv(KEY_HIDE_RECENTS, if (value) "1" else "0")
+            field = value
         }
 
-    var musicCaptureEnabled: Boolean
-        get() = kvStore.getKv(KEY_MUSIC_CAPTURE)?.let { it != "0" } ?: true
+    @Volatile var musicCaptureEnabled = kvStore.getKv(KEY_MUSIC_CAPTURE) != "0"
         set(value) {
             kvStore.putKv(KEY_MUSIC_CAPTURE, if (value) "1" else "0")
+            field = value
         }
 
-    var musicIncludeBilibili: Boolean
-        get() = kvStore.getKv(KEY_MUSIC_BILIBILI)?.let { it != "0" } ?: true
+    @Volatile var musicIncludeBilibili = kvStore.getKv(KEY_MUSIC_BILIBILI) != "0"
         set(value) {
             kvStore.putKv(KEY_MUSIC_BILIBILI, if (value) "1" else "0")
+            field = value
         }
 
-    fun isLoggedIn(): Boolean = !accessToken.isNullOrBlank()
-
-    fun saveTokenResponse(res: TokenResponse) {
+    @Synchronized
+    fun saveTokenResponse(res: TokenResponse, expected: LoginSession? = null): Boolean {
+        val owner = EventOwner(res.user.id, res.user.spaceId)
+        if (expected != null && (currentSession !== expected || expected.owner != owner)) return false
         kvStore.putKvBatch(
             mapOf(
                 KEY_ACCESS_TOKEN to res.accessToken,
@@ -93,8 +87,11 @@ class SessionStore(
                 KEY_USER to gson.toJson(res.user)
             )
         )
+        credentials = Credentials(expected ?: LoginSession(owner), res.user, res.accessToken, res.refreshToken)
+        return true
     }
 
+    @Synchronized
     fun clearSession() {
         kvStore.putKvBatch(
             mapOf(
@@ -103,6 +100,7 @@ class SessionStore(
                 KEY_USER to null
             )
         )
+        credentials = null
     }
 
     companion object {

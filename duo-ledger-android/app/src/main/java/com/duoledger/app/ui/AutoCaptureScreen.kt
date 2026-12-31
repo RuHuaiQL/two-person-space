@@ -1,10 +1,8 @@
 package com.duoledger.app.ui
 
 import android.Manifest
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -66,7 +64,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,7 +80,13 @@ import com.duoledger.app.capture.LedgerNotificationListenerService
 import com.duoledger.app.capture.MonitorStateBridge
 import com.duoledger.app.data.LocalEventRecord
 import com.duoledger.app.data.PendingEventStore
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -95,36 +99,44 @@ fun AutoCaptureScreen() {
     val scope = rememberCoroutineScope()
 
     var notifAccess by remember { mutableStateOf(LedgerNotificationListenerService.isPermissionGranted(context)) }
-    var monitorSnap by remember { mutableStateOf(MonitorStateBridge.snapshot(context)) }
+    val monitorSnap by MonitorStateBridge.snapshots.collectAsState()
+    val login = app.sessionStore.currentSession ?: return
+    var exits by remember { mutableStateOf(emptyList<String>()) }
 
     var smsGranted by remember { mutableStateOf(hasSmsPermission(context)) }
     var postNotifGranted by remember { mutableStateOf(hasPostNotifPermission(context)) }
     var batteryIgnored by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
     var keepAlive by remember { mutableStateOf(app.sessionStore.keepAliveEnabled) }
+    LaunchedEffect(monitorSnap.foregroundRunning) { keepAlive = app.sessionStore.keepAliveEnabled }
     var hideFromRecents by remember { mutableStateOf(app.sessionStore.hideFromRecents) }
 
-    var pendingCount by remember { mutableIntStateOf(app.pendingEventStore.countPending()) }
-    var recentLogs by remember { mutableStateOf(app.pendingEventStore.getRecentLogs(20)) }
+    var pendingCount by remember { mutableIntStateOf(0) }
+    var legacyCount by remember { mutableIntStateOf(0) }
+    var rejectedCount by remember { mutableIntStateOf(0) }
+    var confirmImport by remember { mutableStateOf(false) }
+    var recentLogs by remember { mutableStateOf(emptyList<LocalEventRecord>()) }
+    val revision by app.pendingEventStore.revision.collectAsState()
+    LaunchedEffect(login, revision) {
+        val store = app.pendingEventStore
+        val counts = withContext(Dispatchers.IO) {
+            Triple(store.countPending(login.owner), store.countLegacy(login.owner), store.countRejected(login.owner))
+        }
+        pendingCount = counts.first
+        legacyCount = counts.second
+        rejectedCount = counts.third
+        recentLogs = withContext(Dispatchers.IO) { store.getRecentLogs(login.owner) }
+    }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var probeStatus by remember { mutableStateOf<String?>(null) }
     var rulesVersion by remember { mutableIntStateOf(CaptureFilters.currentRules().version) }
 
-    fun refreshLocalState(forceRebind: Boolean = false) {
+    fun refreshLocalState() {
         notifAccess = LedgerNotificationListenerService.isPermissionGranted(context)
-        monitorSnap = MonitorStateBridge.snapshot(context)
-        if (notifAccess && (!monitorSnap.listenerConnected || forceRebind)) {
-            if (keepAlive) {
-                if (forceRebind) KeepAliveForegroundService.requestForceRebind(context)
-                else KeepAliveForegroundService.start(context)
-            } else {
-                LedgerNotificationListenerService.ensureRebound(context, forceToggle = forceRebind)
-            }
-        }
+        if (notifAccess) LedgerNotificationListenerService.requestRecovery(context)
+        keepAlive = app.sessionStore.keepAliveEnabled
         smsGranted = hasSmsPermission(context)
         postNotifGranted = hasPostNotifPermission(context)
         batteryIgnored = isBatteryOptimizationIgnored(context)
-        pendingCount = app.pendingEventStore.countPending()
-        recentLogs = app.pendingEventStore.getRecentLogs(20)
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -134,30 +146,42 @@ fun AutoCaptureScreen() {
     }
 
     LaunchedEffect(Unit) {
+        exits = withContext(Dispatchers.IO) { MonitorStateBridge.readRecentExitReasons(context) }
         refreshLocalState()
     }
 
-    // 监听独立 :monitor 进程发来的跨进程状态广播，毫秒级更新连接状态与诊断流
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                monitorSnap = MonitorStateBridge.snapshot(context)
-                pendingCount = app.pendingEventStore.countPending()
-                recentLogs = app.pendingEventStore.getRecentLogs(20)
-            }
-        }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(MonitorStateBridge.ACTION_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
+    fun reconnect() {
+        probeStatus = "正在等待系统绑定通知监听…"
+        LedgerNotificationListenerService.requestRecovery(context)
+        scope.launch {
+            val connected = withTimeoutOrNull(6000) { MonitorStateBridge.snapshots.first { it.listenerConnected } }
+            probeStatus = if (connected != null) "✅ 系统已绑定通知监听，可再执行自检"
+                else "⚠ 尚未收到绑定回调，请检查系统通知使用权"
         }
     }
 
-    // 每次从系统设置页切回 App 时自动刷新权限与独立进程连接状态
+    if (confirmImport) {
+        AlertDialog(
+            onDismissRequest = { confirmImport = false },
+            title = { Text("确认旧记录归属") },
+            text = { Text("旧版本未记录所属账号。仅当全部 $legacyCount 条待上传记录均属于当前账号 ${app.sessionStore.currentUser?.username} 时才确认。暂不导入会继续保留在本机。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmImport = false
+                    app.ioScope.launch {
+                        if (app.sessionStore.currentSession !== login) return@launch
+                        try {
+                            app.pendingEventStore.claimLegacy(login.owner)
+                            app.syncManager.triggerImmediateSync()
+                        } catch (e: Exception) {
+                            MonitorStateBridge.appendDiagnostic("导入或调度未完成 · ${e.javaClass.simpleName}")
+                        }
+                    }
+                }) { Text("确认并补传") }
+            },
+            dismissButton = { TextButton(onClick = { confirmImport = false }) { Text("暂不导入") } }
+        )
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -169,7 +193,7 @@ fun AutoCaptureScreen() {
     }
 
     val notifConnected = monitorSnap.listenerConnected
-    val monitorAlive = monitorSnap.monitorProcessAlive
+    val monitorAlive = monitorSnap.foregroundRunning
     val isFullyOnline = notifAccess && notifConnected
 
     LazyColumn(
@@ -177,7 +201,13 @@ fun AutoCaptureScreen() {
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 极简三段式顶栏
+        if (legacyCount > 0) {
+            item(key = "legacy") {
+                OutlinedButton(onClick = { confirmImport = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("有 $legacyCount 条旧版记录待确认归属")
+                }
+            }
+        }
         item(key = "header") {
             ModuleTopBar(
                 title = "自动记账",
@@ -202,34 +232,21 @@ fun AutoCaptureScreen() {
                         return@CaptureStatusHeroCard
                     }
                     val beforeTs = monitorSnap.lastProbeSuccessMs
-                    probeStatus = "正在发送自检通知验证独立进程回调…"
+                    probeStatus = "正在等待系统回调…"
                     LedgerNotificationListenerService.sendSelfProbeNotification(context)
                     scope.launch {
-                        delay(1800L)
-                        val latest = MonitorStateBridge.snapshot(context)
-                        monitorSnap = latest
-                        probeStatus = if (latest.lastProbeSuccessMs > beforeTs) {
-                            "✅ 实测独立监听通道畅通（系统回调耗时 ${latest.lastProbeLatencyMs}ms）"
-                        } else {
-                            "❌ 1.8秒内未收到系统回调：请先点「强制重连」或去通知使用权重新开关一次"
+                        val latest = withTimeoutOrNull(6000) {
+                            MonitorStateBridge.snapshots.first { it.lastProbeSuccessMs > beforeTs }
                         }
+                        probeStatus = if (latest != null) "✅ 通道畅通，耗时 ${latest.lastProbeLatencyMs}ms"
+                            else "⚠ 未收到回调，请检查通知使用权及自检通知渠道"
                     }
                 },
                 onRebindOrGrant = {
                     if (!notifAccess) {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     } else {
-                        probeStatus = "正在向独立监听进程发送强制重连指令…"
-                        refreshLocalState(forceRebind = true)
-                        scope.launch {
-                            delay(1700L)
-                            monitorSnap = MonitorStateBridge.snapshot(context)
-                            probeStatus = if (monitorSnap.listenerConnected) {
-                                "✅ 独立监听服务已重新连上系统！"
-                            } else {
-                                "⚠ 手机系统未响应应用内重连，请点下方「去系统通知使用权」把 DuoLedger 开关关闭再打开一次"
-                            }
-                        }
+                        reconnect()
                     }
                 }
             )
@@ -290,7 +307,7 @@ fun AutoCaptureScreen() {
                             app.captureRulesStore.syncFromServer()
                                 .onSuccess { cfg ->
                                     rulesVersion = cfg.version
-                                    statusBanner = "已同步远程捕获规则 v${cfg.version} 并通知独立监听进程热重载"
+                                    statusBanner = "已同步远程捕获规则 v${cfg.version}，已即时生效"
                                 }
                                 .onFailure { err ->
                                     statusBanner = "拉取规则失败：${err.message}"
@@ -344,7 +361,7 @@ fun AutoCaptureScreen() {
                         granted = isFullyOnline,
                         statusOverride = when {
                             !notifAccess -> "未开启"
-                            notifConnected -> "已开启 · 独立后台监听在线"
+                            notifConnected -> "已开启 · 监听在线"
                             else -> "已授权但系统未绑定（点右侧重连）"
                         },
                         actionLabel = if (!notifAccess) "去开启" else "重连"
@@ -352,8 +369,7 @@ fun AutoCaptureScreen() {
                         if (!notifAccess) {
                             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         } else {
-                            refreshLocalState(forceRebind = true)
-                            probeStatus = "正在向独立监听进程发送强制重连指令…"
+                            reconnect()
                         }
                     }
 
@@ -373,12 +389,12 @@ fun AutoCaptureScreen() {
                         icon = Icons.Rounded.Sms,
                         iconBg = MintSoft,
                         iconTint = IncomeGreen,
-                        title = "短信读取（农行 / 建行 / 招行 / 农信）",
+                        title = "接收银行短信（农行 / 建行 / 招行 / 农信）",
                         granted = smsGranted,
                         actionLabel = "授权"
                     ) {
                         permLauncher.launch(
-                            arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+                            arrayOf(Manifest.permission.RECEIVE_SMS)
                         )
                     }
 
@@ -419,8 +435,8 @@ fun AutoCaptureScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("独立进程前台常驻通知", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                            Text("像手表一样常驻通知栏，划掉界面后自动唤醒", fontSize = 11.5.sp, color = TextSecondary)
+                            Text("前台自动记账监测", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                            Text("开启后显示监测通知。可随时关闭，系统仍可回收进程。", fontSize = 11.5.sp, color = TextSecondary)
                         }
                         Switch(
                             checked = keepAlive,
@@ -439,8 +455,8 @@ fun AutoCaptureScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("隐藏多任务卡片（防一键清理误杀）", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                            Text("OPPO 推荐先加锁再开启；荣耀建议关闭并保留卡片锁", fontSize = 11.5.sp, color = TextSecondary)
+                            Text("隐藏多任务卡片", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                            Text("推荐保留可见卡片，方便在系统中加锁", fontSize = 11.5.sp, color = TextSecondary)
                         }
                         Switch(
                             checked = hideFromRecents,
@@ -463,10 +479,9 @@ fun AutoCaptureScreen() {
                                 capturedAt = OffsetDateTime.now().toString(),
                                 syncStatus = PendingEventStore.STATUS_PENDING
                             )
-                            app.pendingEventStore.enqueue(testRecord)
                             scope.launch {
-                                val (cnt, err) = app.syncManager.flushQueueNow()
-                                statusBanner = if (err == null) "已发送 1 元测试记账（上传 $cnt 条），可切回账本页查看" else "测试上传失败：$err"
+                                app.capture(login) { listOf(testRecord) }
+                                statusBanner = "已提交测试单，请查看下方同步状态"
                                 refreshLocalState()
                             }
                         },
@@ -483,8 +498,8 @@ fun AutoCaptureScreen() {
         item(key = "oem_tips") {
             SoftSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("OPPO & 荣耀手表级保活清单", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = TextPrimary)
-                    Text("1. OPPO：先在多任务把 DuoLedger 加锁，再开启「隐藏多任务卡片」与耗电管理「允许完全后台行为/自启动」。", fontSize = 12.sp, color = PrimaryBlue, fontWeight = FontWeight.Medium)
+                    Text("OPPO 与荣耀后台设置", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = TextPrimary)
+                    Text("1. OPPO：在多任务把 DuoLedger 加锁，允许后台活动和自启动。", fontSize = 12.sp, color = PrimaryBlue, fontWeight = FontWeight.Medium)
                     Text("2. 荣耀：应用启动管理关闭自动管理，手动全开「自启动 / 关联启动 / 后台活动」，多任务卡片保持可见并加锁。", fontSize = 12.sp, color = TextSecondary)
                     Text("3. 微信设置：我 → 设置 → 消息通知 → 开启「接收新消息通知」和「通知显示消息详情」。", fontSize = 12.sp, color = TextSecondary)
                 }
@@ -500,7 +515,7 @@ fun AutoCaptureScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("独立监听进程实时诊断", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = TextPrimary)
+                        Text("通知监听实时诊断", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = TextPrimary)
                         if (monitorSnap.lastProbeLatencyMs >= 0L) {
                             Text(
                                 text = "自检 ${monitorSnap.lastProbeLatencyMs}ms",
@@ -514,6 +529,9 @@ fun AutoCaptureScreen() {
                             )
                         }
                     }
+                    Text("本次运行 · 最近采集 ${monitorSnap.lastCapture} · 巡检 ${monitorSnap.lastWorker}", fontSize = 12.sp, color = TextSecondary)
+                    Text("最近上传 ${monitorSnap.lastSync} · 已隔离 $rejectedCount 条", fontSize = 12.sp, color = TextSecondary)
+                    monitorSnap.lastError?.let { Text(it, fontSize = 12.sp, color = ExpenseRed) }
                     if (monitorSnap.diagnosticLogs.isEmpty()) {
                         Text(
                             text = "暂无实时诊断事件。可先点上方「实测通道」，或完成一笔微信/支付宝支付后回来查看。",
@@ -533,7 +551,7 @@ fun AutoCaptureScreen() {
                             )
                         }
                     }
-                    if (monitorSnap.recentExitReasons.isNotEmpty()) {
+                    if (exits.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         HorizontalDivider(color = Color(0xFFEFEDF6))
                         Spacer(modifier = Modifier.height(4.dp))
@@ -543,7 +561,7 @@ fun AutoCaptureScreen() {
                             fontSize = 12.5.sp,
                             color = TextPrimary
                         )
-                        monitorSnap.recentExitReasons.forEach { reason ->
+                        exits.forEach { reason ->
                             Text(
                                 text = reason,
                                 fontSize = 11.sp,
@@ -613,7 +631,7 @@ fun AutoCaptureScreen() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${if (isSms) "短信" else "通知"} · ${log.sender ?: log.packageName ?: ""}",
+                                    text = if (isSms) "银行短信" else "通知 · ${log.packageName.orEmpty()}",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.5.sp,
                                     color = TextPrimary,
@@ -633,9 +651,9 @@ fun AutoCaptureScreen() {
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
-                            Text(log.rawText, fontSize = 12.sp, color = TextSecondary)
+                            Text(log.capturedAt.take(19).replace('T', ' '), fontSize = 12.sp, color = TextSecondary)
                             if (!log.errorMessage.isNullOrBlank()) {
-                                Text("错误：${log.errorMessage}", fontSize = 11.sp, color = ExpenseRed)
+                                Text("上传未完成或已隔离，请检查同步状态", fontSize = 11.sp, color = ExpenseRed)
                             }
                         }
                     }
@@ -700,7 +718,7 @@ private fun CaptureStatusHeroCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (online) "独立监听在线" else if (!notifAccess) "未授权通知使用权" else "监听通道已断开",
+                        text = if (online) "监听在线" else if (!notifAccess) "未授权通知使用权" else "监听通道已断开",
                         color = Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -713,7 +731,7 @@ private fun CaptureStatusHeroCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (monitorAlive) ":monitor 运行中" else ":monitor 未启动",
+                        text = if (monitorAlive) "前台监测已开启" else "前台监测未运行",
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -723,10 +741,10 @@ private fun CaptureStatusHeroCard(
 
             Text(
                 text = when {
-                    online && lastProbeLatencyMs >= 0L -> "支付通知与银行短信实时监听中 · 最近自检 ${lastProbeLatencyMs}ms"
-                    online -> "支付通知与银行短信实时监听中 · 可点击下方实测通道"
+                    online && lastProbeLatencyMs >= 0L -> "通知监听已连接 · 最近自检 ${lastProbeLatencyMs}ms"
+                    online -> "通知监听已连接 · 可点击下方实测通道"
                     !notifAccess -> "请先授予「通知使用权」，授予后自动开启无感记账与听歌读取"
-                    else -> "独立监听进程暂未绑定，点「强制重连」或去系统通知使用权重新开关一次"
+                    else -> "通知监听暂未绑定，点「重新绑定」或去系统通知使用权重新开关一次"
                 },
                 color = Color.White.copy(alpha = 0.84f),
                 fontSize = 12.sp
@@ -763,7 +781,7 @@ private fun CaptureStatusHeroCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (!notifAccess) "去开启权限" else "强制重连",
+                        text = if (!notifAccess) "去开启权限" else "重新绑定",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold

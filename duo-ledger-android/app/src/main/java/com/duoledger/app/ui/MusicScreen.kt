@@ -8,10 +8,6 @@
  */
 package com.duoledger.app.ui
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -52,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,17 +72,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.duoledger.app.DuoLedgerApp
-import com.duoledger.app.capture.KeepAliveForegroundService
+import com.duoledger.app.capture.MusicSessionMonitor
 import com.duoledger.app.capture.LedgerNotificationListenerService
 import com.duoledger.app.capture.LocalMusicSnapshot
 import com.duoledger.app.capture.MonitorStateBridge
@@ -122,7 +118,7 @@ fun MusicScreen() {
     var historyItems by remember { mutableStateOf<List<MusicHistoryItemDto>>(emptyList()) }
     var historyHiddenByPrivacy by remember { mutableStateOf(false) }
     var historyFilter by remember { mutableStateOf("all") } // "all" | "partner" | "self"
-    var localMusic by remember { mutableStateOf(MonitorStateBridge.readLocalMusic()) }
+    val localMusic by MonitorStateBridge.localMusic.collectAsState()
 
     var captureEnabled by remember { mutableStateOf(app.sessionStore.musicCaptureEnabled) }
     var includeBilibili by remember { mutableStateOf(app.sessionStore.musicIncludeBilibili) }
@@ -159,7 +155,6 @@ fun MusicScreen() {
             }.onFailure { err ->
                 statusTip = "同步失败：${err.message ?: err.javaClass.simpleName}"
             }
-            localMusic = MonitorStateBridge.readLocalMusic()
             loading = false
         }
     }
@@ -182,7 +177,6 @@ fun MusicScreen() {
                 historyHiddenByPrivacy = hist.hiddenByPrivacy
             }
         }
-        localMusic = MonitorStateBridge.readLocalMusic()
     }
 
     // 绑定 Activity 生命周期：切到后台或息屏时立即暂停轮询与动画，避免触发 ColorOS/MagicOS 耗电强停
@@ -196,20 +190,6 @@ fun MusicScreen() {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // 监听 :monitor 进程跨进程广播，实时刷新本机识别结果
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                localMusic = MonitorStateBridge.readLocalMusic()
-            }
-        }
-        val filter = IntentFilter(MonitorStateBridge.ACTION_STATE_CHANGED)
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
-        }
     }
 
     // 仅在前台可见 (RESUMED) 时每 5 秒轻量轮询；切后台或锁屏自动停止零网络请求
@@ -287,7 +267,7 @@ fun MusicScreen() {
                 animate = isForeground,
                 onViewHistory = { historyFilter = "self" },
                 onPrimaryAction = {
-                    KeepAliveForegroundService.notifyMusicResync(context)
+                    MusicSessionMonitor.refresh(context, force = true)
                     showTransientTip("正在检测本机播放…")
                     scope.launch {
                         delay(1200L)
@@ -386,7 +366,7 @@ fun MusicScreen() {
                         onCheckedChange = { checked ->
                             captureEnabled = checked
                             app.sessionStore.musicCaptureEnabled = checked
-                            KeepAliveForegroundService.notifyMusicResync(context)
+                            MusicSessionMonitor.refresh(context, force = true)
                         }
                     )
 
@@ -397,7 +377,7 @@ fun MusicScreen() {
                         onCheckedChange = { checked ->
                             includeBilibili = checked
                             app.sessionStore.musicIncludeBilibili = checked
-                            KeepAliveForegroundService.notifyMusicResync(context)
+                            MusicSessionMonitor.refresh(context, force = true)
                         }
                     )
                 }
@@ -918,6 +898,14 @@ private fun LocalCaptureSummary(
         if (detail.isNotBlank()) {
             Text(detail, fontSize = 12.sp, color = Color(0xFF64748B))
         }
+        Text(
+            text = "最近后台检查  ${localMusic.lastBackgroundCheck ?: "暂无"}",
+            fontSize = 12.sp, color = Color(0xFF64748B)
+        )
+        Text(
+            text = "本次运行 · 后台播放上报成功时间  ${localMusic.lastBackgroundPlay ?: "暂无"}",
+            fontSize = 12.sp, color = Color(0xFF64748B)
+        )
         if (localMusic.activeSessionsDebug.isNotBlank()) {
             Text(
                 text = localMusic.activeSessionsDebug,

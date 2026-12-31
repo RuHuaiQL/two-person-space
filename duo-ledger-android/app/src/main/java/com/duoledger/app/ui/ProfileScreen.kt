@@ -21,7 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.sp
 import com.duoledger.app.BuildConfig
 import com.duoledger.app.DuoLedgerApp
 import com.duoledger.app.capture.CaptureFilters
-import com.duoledger.app.capture.KeepAliveForegroundService
 import com.duoledger.app.update.ReleaseManifest
 import kotlinx.coroutines.launch
 
@@ -336,8 +335,7 @@ fun ProfileScreen(onLogout: () -> Unit) {
                 .fillMaxWidth()
                 .height(50.dp)
                 .bouncyClickable(pressedScale = 0.97f) {
-                    KeepAliveForegroundService.stop(context)
-                    app.sessionStore.clearSession()
+                    app.logout()
                     onLogout()
                 }
                 .clip(RoundedCornerShape(18.dp))
@@ -349,7 +347,7 @@ fun ProfileScreen(onLogout: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.Logout, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(18.dp))
                 Text("退出登录", color = ExpenseRed, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
             }
         }

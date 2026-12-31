@@ -154,14 +154,16 @@ class DuoLedgerApi(private val sessionStore: SessionStore) {
         parse = { gson.fromJson(it, RawEventResult::class.java) }
     )
 
-    suspend fun postRawEventsBatch(events: List<RawEventCreate>): RawEventBatchResponse = request(
+    suspend fun postRawEventsBatch(events: List<RawEventCreate>, session: LoginSession): RawEventBatchResponse = request(
+        session = session,
         method = "POST",
         path = "/api/v1/ledger/events/batch",
         jsonBody = gson.toJson(RawEventBatchRequest(events)),
         parse = { gson.fromJson(it, RawEventBatchResponse::class.java) }
     )
 
-    suspend fun putMusicNowPlaying(payload: MusicNowPlayingUpsert): MusicNowPlayingReportResultDto = request(
+    suspend fun putMusicNowPlaying(payload: MusicNowPlayingUpsert, session: LoginSession): MusicNowPlayingReportResultDto = request(
+        session = session,
         method = "PUT",
         path = "/api/v1/music/now-playing",
         jsonBody = gson.toJson(payload),
@@ -202,22 +204,22 @@ class DuoLedgerApi(private val sessionStore: SessionStore) {
         parse = { gson.fromJson(it, MusicSettingsDto::class.java) }
     )
 
-    private fun tryRefreshBlocking(): Boolean {
-        val refresh = sessionStore.refreshToken ?: return false
+    private val refreshLock = Any()
+    private fun tryRefreshBlocking(session: LoginSession, previous: String): Boolean = synchronized(refreshLock) {
+        val current = sessionStore.tokenFor(session) ?: return false
+        if (current != previous) return true
+        val refresh = sessionStore.refreshFor(session) ?: return false
         val url = "${sessionStore.baseUrl}/api/v1/auth/refresh"
         val req = Request.Builder()
             .url(url)
             .post(gson.toJson(RefreshRequest(refresh)).toRequestBody(jsonMedia))
             .build()
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return false
-                val text = resp.body?.string() ?: return false
-                val tokenResp = gson.fromJson(text, TokenResponse::class.java)
-                sessionStore.saveTokenResponse(tokenResp)
-                true
-            }
-        }.getOrDefault(false)
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 401 || resp.code == 403) return false
+            if (!resp.isSuccessful) throw IOException("refresh HTTP ${resp.code}")
+            val text = resp.body?.string() ?: throw IOException("刷新响应为空")
+            sessionStore.saveTokenResponse(gson.fromJson(text, TokenResponse::class.java), session)
+        }
     }
 
     private suspend fun <T> request(
@@ -227,18 +229,15 @@ class DuoLedgerApi(private val sessionStore: SessionStore) {
         jsonBody: String? = null,
         auth: Boolean = true,
         retryOn401: Boolean = true,
+        session: LoginSession? = sessionStore.currentSession,
         parse: (String) -> T
     ): T = withContext(Dispatchers.IO) {
         val urlBuilder = "${sessionStore.baseUrl}$path".toHttpUrl().newBuilder()
         query.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
 
         val reqBuilder = Request.Builder().url(urlBuilder.build())
-        if (auth) {
-            val token = sessionStore.accessToken
-            if (!token.isNullOrBlank()) {
-                reqBuilder.header("Authorization", "Bearer $token")
-            }
-        }
+        val token = if (auth) session?.let(sessionStore::tokenFor) ?: throw ApiException(401, "会话已失效") else null
+        if (token != null) reqBuilder.header("Authorization", "Bearer $token")
 
         val body = jsonBody?.toRequestBody(jsonMedia)
         when (method) {
@@ -250,13 +249,19 @@ class DuoLedgerApi(private val sessionStore: SessionStore) {
             else -> reqBuilder.method(method, body)
         }
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            if (resp.code == 401 && auth && retryOn401 && tryRefreshBlocking()) {
-                return@withContext request(method, path, query, jsonBody, auth, false, parse)
+        val response = client.newCall(reqBuilder.build()).execute()
+        if (response.code == 401 && token != null && session != null && retryOn401) {
+            response.close()
+            if (tryRefreshBlocking(session, token)) {
+                return@withContext request(method, path, query, jsonBody, auth, false, session, parse)
             }
+            throw ApiException(401, "请重新登录")
+        }
+        response.use { resp ->
+            if (auth && sessionStore.currentSession !== session) throw ApiException(401, "会话已切换")
             val respText = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw ApiException(resp.code, respText.ifBlank { "HTTP ${resp.code}" })
+                throw ApiException(resp.code, "HTTP ${resp.code}")
             }
             parse(respText)
         }

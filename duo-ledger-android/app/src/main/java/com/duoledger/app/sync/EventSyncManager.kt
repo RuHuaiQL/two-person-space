@@ -3,27 +3,17 @@ package com.duoledger.app.sync
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import androidx.work.workDataOf
+import androidx.work.*
 import com.duoledger.app.DuoLedgerApp
-import com.duoledger.app.capture.KeepAliveForegroundService
+import com.duoledger.app.capture.CaptureFilters
 import com.duoledger.app.capture.LedgerNotificationListenerService
 import com.duoledger.app.capture.MonitorStateBridge
-import com.duoledger.app.data.DuoLedgerApi
-import com.duoledger.app.data.PendingEventStore
-import com.duoledger.app.data.SessionStore
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.duoledger.app.capture.MusicSessionMonitor
+import com.duoledger.app.data.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class EventSyncManager(
@@ -32,91 +22,140 @@ class EventSyncManager(
     private val api: DuoLedgerApi,
     private val sessionStore: SessionStore
 ) {
-    private val directScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val flushMutex = Mutex()
 
-    fun triggerImmediateSync() {
-        // 先直接发起一次轻量协程即时上报（绕开 OPPO/荣耀省电策略对 WorkManager 的延迟），
-        // 主进程再交给 WorkManager 作为断网/杀后台后的可靠兜底重试（:monitor 进程自带独立循环避免 WorkManager 跨进程锁竞争）。
-        directScope.launch {
-            runCatching { flushQueueNow() }
-        }
-        if (DuoLedgerApp.instance.isMainProcess) {
-            val req = OneTimeWorkRequestBuilder<EventSyncWorker>()
-                .setInputData(workDataOf(EventSyncWorker.KEY_TRIGGER_SOURCE to EventSyncWorker.SOURCE_IMMEDIATE))
-                .build()
-            WorkManager.getInstance(context)
-                .enqueueUniqueWork("duoledger_sync_now", ExistingWorkPolicy.REPLACE, req)
-        }
-    }
-
-    fun schedulePeriodicSync() {
-        if (!DuoLedgerApp.instance.isMainProcess) return
-        val req = PeriodicWorkRequestBuilder<EventSyncWorker>(15, TimeUnit.MINUTES)
-            .setInputData(workDataOf(EventSyncWorker.KEY_TRIGGER_SOURCE to EventSyncWorker.SOURCE_PERIODIC))
+    // Await the scheduler's persistence, never the network, in a broadcast receiver.
+    suspend fun triggerImmediateSync() = withContext(Dispatchers.IO) {
+        if (!sessionStore.isLoggedIn()) return@withContext
+        val request = OneTimeWorkRequestBuilder<EventSyncWorker>()
+            .setInputData(workDataOf(EventSyncWorker.KEY_TRIGGER_SOURCE to EventSyncWorker.SOURCE_IMMEDIATE))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
+        // Appending avoids losing the final enqueue when a running worker is about to return.
         WorkManager.getInstance(context)
-            .enqueueUniquePeriodicWork("duoledger_sync_periodic", ExistingPeriodicWorkPolicy.UPDATE, req)
+            .enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            .result.get(5, TimeUnit.SECONDS)
+        Unit
     }
 
-    suspend fun flushQueueNow(): Pair<Int, String?> = flushMutex.withLock {
-        if (!sessionStore.isLoggedIn()) return@withLock 0 to "未登录"
-        val pending = store.getUnsynced(limit = 50)
-        if (pending.isEmpty()) return@withLock 0 to null
+    fun schedulePeriodicSync(): Operation {
+        val request = PeriodicWorkRequestBuilder<EventSyncWorker>(15, TimeUnit.MINUTES)
+            .setInputData(workDataOf(EventSyncWorker.KEY_TRIGGER_SOURCE to "periodic"))
+            .build()
+        return WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
 
-        return@withLock try {
-            val batchResp = api.postRawEventsBatch(pending.map { it.toApiPayload() })
-            var syncedCount = 0
-            for (r in batchResp.results) {
-                store.markSynced(r.clientEventId, r.parseStatus)
-                syncedCount++
-            }
-            syncedCount to null
-        } catch (e: Exception) {
-            val err = e.message ?: "网络同步失败"
-            pending.forEach { store.markFailed(it.clientEventId, err) }
-            0 to err
+    fun cancel() {
+        WorkManager.getInstance(context).apply {
+            cancelUniqueWork(NOW)
+            cancelUniqueWork(PERIODIC)
         }
+    }
+
+    data class Outcome(val uploaded: Int, val error: String? = null, val retry: Boolean = false)
+
+    suspend fun flushQueueNow(): Outcome = withContext(Dispatchers.IO) {
+        flushMutex.withLock {
+            val login = sessionStore.currentSession ?: return@withLock Outcome(0, "未登录")
+            val owner = login.owner
+            var uploaded = 0
+            var error: String? = null
+            suspend fun upload(batch: List<LocalEventRecord>) {
+                if (batch.isEmpty() || sessionStore.currentSession !== login) return
+                currentCoroutineContext().ensureActive()
+                val response = try {
+                    api.postRawEventsBatch(batch.map { it.toApiPayload() }, login)
+                } catch (e: ApiException) {
+                    if (e.code !in setOf(400, 413, 422)) throw e
+                    // Isolate malformed rows without blocking later valid payments.
+                    if (batch.size > 1) {
+                        upload(batch.take(batch.size / 2))
+                        upload(batch.drop(batch.size / 2))
+                    } else {
+                        error = "有记录未通过校验"
+                        store.mark(owner, batch.first().clientEventId, PendingEventStore.STATUS_REJECTED, error = "HTTP ${e.code}")
+                    }
+                    return
+                }
+                val results = response.results.associateBy { it.clientEventId }
+                batch.forEach { item ->
+                    val result = results[item.clientEventId] ?: throw IOException("缺少事件回执")
+                    store.mark(owner, item.clientEventId, PendingEventStore.STATUS_SYNCED, result.parseStatus)
+                    uploaded++
+                }
+            }
+
+            repeat(10) {
+                if (sessionStore.currentSession !== login) return@withLock Outcome(uploaded, "账号已切换")
+                val pending = store.getUnsynced(owner)
+                if (pending.isEmpty()) {
+                    if (uploaded > 0) store.pruneSynced(owner)
+                    return@withLock Outcome(uploaded, error)
+                }
+                val safe = pending.filterNot {
+                    val sensitive = CaptureFilters.containsOtp(it.rawText)
+                    if (sensitive) {
+                        store.mark(owner, it.clientEventId, PendingEventStore.STATUS_REJECTED, error = "已拦截验证码")
+                        error = "已拦截敏感记录"
+                    }
+                    sensitive
+                }
+                try {
+                    upload(safe)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val code = (e as? ApiException)?.code
+                    val auth = code == 401 || code == 403
+                    val message = when {
+                        auth -> "认证失效，请重新登录"
+                        code != null -> "HTTP $code"
+                        else -> "网络或响应异常"
+                    }
+                    safe.forEach { store.mark(owner, it.clientEventId, PendingEventStore.STATUS_FAILED, error = message) }
+                    return@withLock Outcome(uploaded, message, retry = !auth)
+                }
+            }
+            Outcome(uploaded, error, retry = store.countPending(owner) > 0)
+        }
+    }
+
+    private companion object {
+        const val NOW = "duoledger_sync_now"
+        const val PERIODIC = "duoledger_sync_periodic"
     }
 }
 
-class EventSyncWorker(
-    appContext: Context,
-    params: WorkerParameters
-) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): Result {
-        val app = DuoLedgerApp.instance
-
-        // 仅真正的 15 分钟周期任务才执行看门狗自愈，避免前台打开 App 触发的一次性同步冒领“15分看门狗”日志
-        val isPeriodicWatchdog = inputData.getString(KEY_TRIGGER_SOURCE) != SOURCE_IMMEDIATE
-        if (isPeriodicWatchdog && app.sessionStore.isLoggedIn() && app.sessionStore.keepAliveEnabled) {
-            KeepAliveForegroundService.scheduleWatchdogAlarm(applicationContext)
-            if (LedgerNotificationListenerService.isPermissionGranted(applicationContext) &&
-                !MonitorStateBridge.snapshot(applicationContext).listenerConnected
-            ) {
-                MonitorStateBridge.appendDiagnostic(applicationContext, "周期看门狗检测到监听断开，正在后台同步重连…")
-                LedgerNotificationListenerService.ensureReboundSuspending(
-                    context = applicationContext,
-                    forceToggle = false,
-                    callerTag = "15分看门狗"
-                )
+class EventSyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val app = applicationContext as DuoLedgerApp
+        if (!app.sessionStore.isLoggedIn()) {
+            // A periodic job may survive an upgrade from a signed-out v18 installation.
+            app.syncManager.cancel()
+            return@withContext Result.success()
+        }
+        val periodic = inputData.getString(KEY_TRIGGER_SOURCE) != SOURCE_IMMEDIATE
+        if (periodic) {
+            MonitorStateBridge.workerRan()
+            LedgerNotificationListenerService.requestRecovery(applicationContext)
+            if (app.sessionStore.musicCaptureEnabled && MonitorStateBridge.snapshots.value.listenerConnected) {
+                MusicSessionMonitor.refresh(app)
+            }
+            val connectivity = app.getSystemService(ConnectivityManager::class.java)
+            if (connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
+                return@withContext Result.success()
             }
         }
-
-        // Android's validation probes can fail even when the ledger API is reachable.
-        val connectivity = applicationContext.getSystemService(ConnectivityManager::class.java)
-        val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
-        if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
-            return if (app.pendingEventStore.countPending() == 0) Result.success() else Result.retry()
-        }
-
-        val (_, error) = app.syncManager.flushQueueNow()
-        return if (error == null) Result.success() else Result.retry()
+        val result = app.syncManager.flushQueueNow()
+        MonitorStateBridge.syncResult(result.uploaded, result.error)
+        // Keep the watchdog cadence even when the server or network is unavailable.
+        if (!periodic && result.retry && runAttemptCount < 5) Result.retry() else Result.success()
     }
 
     companion object {
         const val KEY_TRIGGER_SOURCE = "trigger_source"
-        const val SOURCE_PERIODIC = "periodic"
         const val SOURCE_IMMEDIATE = "immediate"
     }
 }

@@ -31,7 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -209,7 +209,7 @@ fun LedgerScreen() {
                 ModuleTopBar(
                     title = "账本概览",
                     subtitle = "$startDate 至 $endDate",
-                    leadingIcon = Icons.Rounded.ReceiptLong,
+                    leadingIcon = Icons.AutoMirrored.Rounded.ReceiptLong,
                     leadingTint = PrimaryBlue,
                     trailingIcon = Icons.Rounded.Refresh,
                     trailingSpinning = loading,

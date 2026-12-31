@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -15,12 +14,22 @@
 
     <application
         android:name=".DuoLedgerApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.DuoLedger">
+
+        <!-- Initialize WorkManager via Configuration.Provider after restoring local ownership and login. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            tools:node="merge">
+            <meta-data android:name="androidx.work.WorkManagerInitializer" tools:node="remove" />
+        </provider>
 
         <activity
             android:name=".MainActivity"
@@ -32,62 +41,41 @@
             </intent-filter>
         </activity>
 
-        <!-- 通知栏监听服务（独立 :monitor 进程，与主 UI 进程隔离） -->
         <service
             android:name=".capture.LedgerNotificationListenerService"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/notification_listener_label"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:process=":monitor">
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
 
-        <!-- 前台常驻保活服务（Android 14/15 使用 specialUse，避开 dataSync 6小时限流） -->
         <service
             android:name=".capture.KeepAliveForegroundService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
-            android:process=":monitor"
             android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Real-time personal payment notification and bank SMS bookkeeping monitor" />
+                android:value="User-enabled continuous payment and bank SMS monitoring with a visible status and stop action" />
         </service>
 
-        <!-- 银行动账短信广播监听（独立 :monitor 进程） -->
         <receiver
             android:name=".capture.SmsCaptureReceiver"
             android:exported="true"
-            android:permission="android.permission.BROADCAST_SMS"
-            android:process=":monitor">
+            android:permission="android.permission.BROADCAST_SMS">
             <intent-filter android:priority="999">
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
 
-        <!-- 开机自启 & OTA 覆盖更新后自动恢复保活与监听（独立 :monitor 进程） -->
         <receiver
             android:name=".capture.BootCompletedReceiver"
-            android:exported="true"
-            android:process=":monitor">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-            </intent-filter>
-        </receiver>
-
-        <!-- 后台保活唤醒、30 分钟备份看门狗 & 常驻通知自动补发接收器（独立 :monitor 进程） -->
-        <receiver
-            android:name=".capture.MonitorReviveReceiver"
-            android:exported="false"
-            android:process=":monitor">
-            <intent-filter>
-                <action android:name="com.duoledger.app.ACTION_REVIVE_MONITOR" />
-                <action android:name="com.duoledger.app.ACTION_REBUILD_NOTIFICATION" />
-                <action android:name="com.duoledger.app.ACTION_WATCHDOG_ALARM" />
             </intent-filter>
         </receiver>
 
